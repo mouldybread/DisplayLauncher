@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,7 +55,19 @@ import java.net.NetworkInterface
 
 class MainActivity : ComponentActivity() {
 
+    private companion object {
+        // Overlay buttons, in D-pad order. Apps follow at index BUTTON_COUNT.
+        const val BTN_SET_DEFAULT = 0
+        const val BTN_ANDROID_SETTINGS = 1
+        const val BTN_NEW_CODE = 2
+        const val BTN_WEB_SERVER = 3
+        const val BTN_REMOTE_INSTALL = 4
+        const val BTN_HIDE = 5
+        const val BUTTON_COUNT = 6
+    }
+
     private lateinit var appLauncher: AppLauncher
+    private lateinit var settings: RemoteSettings
     private lateinit var launcherService: Intent
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,6 +75,7 @@ class MainActivity : ComponentActivity() {
 
         appLauncher = AppLauncher(this)
         appLauncher.cleanupOldApks()
+        settings = RemoteSettings.get(this)
 
         launcherService = Intent(this, LauncherService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -73,6 +88,22 @@ class MainActivity : ComponentActivity() {
             LauncherUI()
         }
     }
+
+    /** Asks the service to apply the web server setting now. */
+    private fun applyServiceSettings() {
+        val intent = Intent(this, LauncherService::class.java).setAction(LauncherService.ACTION_APPLY_SETTINGS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+    }
+
+    private fun openHomeSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+        } catch (e: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    private fun formatCode(code: String) = if (code.length == 6) code.substring(0, 3) + " " + code.substring(3) else code
 
     private fun getLocalIpAddress(): String {
         try {
@@ -107,15 +138,48 @@ class MainActivity : ComponentActivity() {
         val focusRequester = remember { FocusRequester() }
 
         val allApps = remember { mutableStateOf(appLauncher.getInstalledApps()) }
-        val totalItems = 3 + allApps.value.size
+        val totalItems = BUTTON_COUNT + allApps.value.size
         val ipAddress = remember { getLocalIpAddress() }
+        var accessCode by remember { mutableStateOf(settings.access.getOrCreateCode()) }
+        var webServerOn by remember { mutableStateOf(settings.webServerEnabled) }
+        var remoteInstallOn by remember { mutableStateOf(settings.remotePackageOps) }
+        var confirmNewCode by remember { mutableStateOf(false) }
+
+        // Runs a button's action; used by touch and by the D-pad.
+        fun activate(button: Int) {
+            if (button != BTN_NEW_CODE) confirmNewCode = false
+            when (button) {
+                BTN_SET_DEFAULT -> openHomeSettings()
+                BTN_ANDROID_SETTINGS -> startActivity(Intent(Settings.ACTION_SETTINGS))
+                BTN_NEW_CODE -> {
+                    if (confirmNewCode) {
+                        accessCode = settings.access.regenerateCode()
+                        confirmNewCode = false
+                    } else {
+                        confirmNewCode = true
+                    }
+                }
+                BTN_WEB_SERVER -> {
+                    webServerOn = !webServerOn
+                    settings.webServerEnabled = webServerOn
+                    applyServiceSettings()
+                }
+                BTN_REMOTE_INSTALL -> {
+                    remoteInstallOn = !remoteInstallOn
+                    settings.remotePackageOps = remoteInstallOn
+                }
+                BTN_HIDE -> showUI = false
+            }
+        }
 
         LaunchedEffect(showUI) {
             if (showUI && !hasSeenUI) {
                 prefs.edit { putBoolean("has_seen_ui", true) }
                 hasSeenUI = true
             }
+            if (!showUI) confirmNewCode = false
             if (showUI) {
+                accessCode = settings.access.getOrCreateCode()
                 try {
                     focusRequester.requestFocus()
                 } catch (e: Exception) {
@@ -149,15 +213,16 @@ class MainActivity : ComponentActivity() {
                                     lastTapTime = currentTime
                                     true
                                 } else {
-                                    if (selectedIndex < 3) {
-                                        selectedIndex = 3
+                                    confirmNewCode = false
+                                    if (selectedIndex < BUTTON_COUNT) {
+                                        selectedIndex = BUTTON_COUNT
                                         coroutineScope.launch {
                                             listState.animateScrollToItem(0)
                                         }
                                     } else {
                                         selectedIndex = (selectedIndex + 1).coerceAtMost(totalItems - 1)
                                         coroutineScope.launch {
-                                            listState.animateScrollToItem((selectedIndex - 3).coerceAtLeast(0))
+                                            listState.animateScrollToItem((selectedIndex - BUTTON_COUNT).coerceAtLeast(0))
                                         }
                                     }
                                     true
@@ -165,25 +230,28 @@ class MainActivity : ComponentActivity() {
                             }
                             KeyEvent.KEYCODE_DPAD_UP -> {
                                 if (showUI) {
-                                    if (selectedIndex == 3) {
+                                    confirmNewCode = false
+                                    if (selectedIndex == BUTTON_COUNT) {
                                         selectedIndex = 0
-                                    } else if (selectedIndex > 3) {
+                                    } else if (selectedIndex > BUTTON_COUNT) {
                                         selectedIndex -= 1
                                         coroutineScope.launch {
-                                            listState.animateScrollToItem((selectedIndex - 3).coerceAtLeast(0))
+                                            listState.animateScrollToItem((selectedIndex - BUTTON_COUNT).coerceAtLeast(0))
                                         }
                                     }
                                     true
                                 } else false
                             }
                             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                if (showUI && selectedIndex in 1..2) {
+                                if (showUI && selectedIndex in 1 until BUTTON_COUNT) {
+                                    confirmNewCode = false
                                     selectedIndex -= 1
                                     true
                                 } else false
                             }
                             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                if (showUI && selectedIndex < 2) {
+                                if (showUI && selectedIndex < BUTTON_COUNT - 1) {
+                                    confirmNewCode = false
                                     selectedIndex += 1
                                     true
                                 } else false
@@ -191,26 +259,12 @@ class MainActivity : ComponentActivity() {
                             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                                 if (showUI) {
                                     when (selectedIndex) {
-                                        0 -> {
-                                            try {
-                                                val intent = Intent(Settings.ACTION_HOME_SETTINGS)
-                                                startActivity(intent)
-                                            } catch (e: Exception) {
-                                                val intent = Intent(Settings.ACTION_SETTINGS)
-                                                startActivity(intent)
-                                            }
-                                            true
-                                        }
-                                        1 -> {
-                                            startActivity(Intent(Settings.ACTION_SETTINGS))
-                                            true
-                                        }
-                                        2 -> {
-                                            showUI = false
+                                        in 0 until BUTTON_COUNT -> {
+                                            activate(selectedIndex)
                                             true
                                         }
                                         else -> {
-                                            val appIndex = selectedIndex - 3
+                                            val appIndex = selectedIndex - BUTTON_COUNT
                                             if (appIndex in allApps.value.indices) {
                                                 appLauncher.launchApp(allApps.value[appIndex].packageName)
                                                 showUI = false
@@ -286,7 +340,7 @@ class MainActivity : ComponentActivity() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 12.dp),
+                            .padding(bottom = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -301,75 +355,40 @@ class MainActivity : ComponentActivity() {
                                 color = Color.White
                             )
                             Text(
-                                text = "http://$ipAddress:9091",
+                                text = if (webServerOn) "http://$ipAddress:${LauncherService.PORT}" else "Web server off",
                                 fontSize = 13.sp,
                                 color = Color.White.copy(alpha = 0.7f),
                                 fontWeight = FontWeight.Medium
                             )
                         }
+                        Text(
+                            text = "Access code: ${formatCode(accessCode)}",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
 
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = {
-                                    try {
-                                        val intent = Intent(Settings.ACTION_HOME_SETTINGS)
-                                        startActivity(intent)
-                                    } catch (e: Exception) {
-                                        val intent = Intent(Settings.ACTION_SETTINGS)
-                                        startActivity(intent)
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.border(
-                                    width = if (selectedIndex == 0) 3.dp else 0.dp,
-                                    color = if (selectedIndex == 0) Color.White else Color.Transparent
-                                ),
-                                colors = if (selectedIndex == 0) {
-                                    ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.3f))
-                                } else {
-                                    ButtonDefaults.buttonColors()
-                                }
-                            ) {
-                                Text("Set Default", fontSize = 13.sp)
-                            }
-
-                            Button(
-                                onClick = {
-                                    startActivity(Intent(Settings.ACTION_SETTINGS))
-                                },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.border(
-                                    width = if (selectedIndex == 1) 3.dp else 0.dp,
-                                    color = if (selectedIndex == 1) Color.White else Color.Transparent
-                                ),
-                                colors = if (selectedIndex == 1) {
-                                    ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.3f))
-                                } else {
-                                    ButtonDefaults.buttonColors()
-                                }
-                            ) {
-                                Text("Android Settings", fontSize = 13.sp)
-                            }
-
-                            Button(
-                                onClick = { showUI = false },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.border(
-                                    width = if (selectedIndex == 2) 3.dp else 0.dp,
-                                    color = if (selectedIndex == 2) Color.White else Color.Transparent
-                                ),
-                                colors = if (selectedIndex == 2) {
-                                    ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.3f))
-                                } else {
-                                    ButtonDefaults.buttonColors()
-                                }
-                            ) {
-                                Text("Hide UI", fontSize = 13.sp)
-                            }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OverlayButton(BTN_SET_DEFAULT, selectedIndex, "Set Default") { activate(BTN_SET_DEFAULT) }
+                        OverlayButton(BTN_ANDROID_SETTINGS, selectedIndex, "Android Settings") { activate(BTN_ANDROID_SETTINGS) }
+                        OverlayButton(BTN_NEW_CODE, selectedIndex, if (confirmNewCode) "Press again: new code" else "New code") {
+                            activate(BTN_NEW_CODE)
                         }
+                        OverlayButton(BTN_WEB_SERVER, selectedIndex, if (webServerOn) "Web server: On" else "Web server: Off") {
+                            activate(BTN_WEB_SERVER)
+                        }
+                        OverlayButton(BTN_REMOTE_INSTALL, selectedIndex, if (remoteInstallOn) "Remote install: On" else "Remote install: Off") {
+                            activate(BTN_REMOTE_INSTALL)
+                        }
+                        OverlayButton(BTN_HIDE, selectedIndex, "Hide UI") { activate(BTN_HIDE) }
                     }
 
                     HorizontalDivider(
@@ -383,7 +402,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(allApps.value) { index, app ->
-                            val itemIndex = index + 3
+                            val itemIndex = index + BUTTON_COUNT
                             Column {
                                 Row(
                                     modifier = Modifier
@@ -424,6 +443,26 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun OverlayButton(index: Int, selectedIndex: Int, label: String, onClick: () -> Unit) {
+        val selected = index == selectedIndex
+        Button(
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.border(
+                width = if (selected) 3.dp else 0.dp,
+                color = if (selected) Color.White else Color.Transparent
+            ),
+            colors = if (selected) {
+                ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.3f))
+            } else {
+                ButtonDefaults.buttonColors()
+            }
+        ) {
+            Text(label, fontSize = 13.sp)
         }
     }
 }

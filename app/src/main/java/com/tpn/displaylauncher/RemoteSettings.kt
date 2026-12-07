@@ -1,0 +1,48 @@
+package com.tpn.displaylauncher
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import java.security.SecureRandom
+
+/**
+ * The remote access state for the whole process: the access code and sessions, and the two
+ * on-device settings. Stored in remote_access.xml, which is excluded from backup.
+ */
+class RemoteSettings private constructor(private val prefs: SharedPreferences) {
+
+    val access: AccessControl = AccessControl(
+        object : AccessControl.Store {
+            override fun getString(key: String): String? = prefs.getString(key, null)
+            override fun putString(key: String, value: String) {
+                prefs.edit { putString(key, value) }
+            }
+        },
+        System::currentTimeMillis,
+        SecureRandom(),
+    )
+
+    var webServerEnabled: Boolean
+        get() = prefs.getBoolean(KEY_WEB_SERVER, true)
+        set(value) { prefs.edit { putBoolean(KEY_WEB_SERVER, value) } }
+
+    var remotePackageOps: Boolean
+        get() = prefs.getBoolean(KEY_PACKAGE_OPS, false)
+        set(value) { prefs.edit { putBoolean(KEY_PACKAGE_OPS, value) } }
+
+    companion object {
+        const val PREFS_NAME = "remote_access"
+        const val KEY_WEB_SERVER = "web_server_enabled"
+        const val KEY_PACKAGE_OPS = "remote_package_ops"
+
+        @Volatile
+        private var instance: RemoteSettings? = null
+
+        fun get(context: Context): RemoteSettings =
+            instance ?: synchronized(this) {
+                instance ?: RemoteSettings(
+                    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                ).also { instance = it }
+            }
+    }
+}

@@ -57,7 +57,7 @@ Every response carries these headers:
 - `X-Frame-Options: DENY`
 - `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`
 - `X-Content-Type-Options: nosniff`
-- `Referrer-Policy: no-referrer`
+- `Referrer-Policy: same-origin` (not `no-referrer`: with `no-referrer`, browsers send `Origin: null` on same-origin POSTs, which the Origin check would refuse)
 - `Cache-Control: no-store`
 - `Cross-Origin-Resource-Policy: same-origin`
 
