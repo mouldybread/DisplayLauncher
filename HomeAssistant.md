@@ -15,10 +15,37 @@ Display Launcher's REST API allows Home Assistant to control target Android disp
 
 ## Prerequisites
 
-1. Display Launcher installed and set as the default launcher on target Android devices[cite: 8].
-2. Static IP addresses assigned to target Android devices.
-3. Home Assistant instance on the same local network[cite: 8].
-4. Reference documentation: [API Reference](./API.md), [README](./README.md)[cite: 8].
+1. Display Launcher installed and set as the default launcher on target Android devices.
+2. Static IP addresses assigned to target Android devices. Address each device by IP: the server refuses requests that name it by hostname.
+3. Home Assistant instance on the same local network.
+4. The access code of each device. Open the settings overlay on the device (press D-pad down three times on the home screen) to see it.
+5. Reference documentation: [API Reference](./API.md), [README](./README.md).
+
+> [!WARNING]
+> Display Launcher uses plain HTTP, so the access code crosses your network unencrypted. Keep Home Assistant and the displays on a trusted network.
+
+## Access Codes
+
+Every request needs the device's six-digit access code in an `X-Access-Code` header. Each device has its own code, so the REST commands below look the code up by IP address. Keep the codes in `secrets.yaml`:
+
+```yaml
+# secrets.yaml: one entry per device IP
+display_launcher_access_code: >-
+  {{ {"192.168.1.100": "111111",
+      "192.168.1.101": "222222",
+      "192.168.1.102": "333333"}[device_ip] }}
+```
+
+Replace the example codes with each device's code. After pressing **New code** on a device, update its entry and reload REST commands.
+
+### Upgrading from 0.3.x
+
+Earlier versions had no authentication. After upgrading Display Launcher:
+
+1. Add the `headers:` block shown below to every `display_launcher_*` REST command, and the codes to `secrets.yaml`.
+2. Make sure every `device_ip` is an IP address, not a hostname.
+3. Reload REST commands. A failed call now shows HTTP `401` (missing or wrong code), `403` (hostname or a turned-off feature) or `429` (locked out after wrong codes) in the Home Assistant log.
+4. If you use `display_launcher_uninstall_app`, turn on **Remote install** in the device's settings overlay; it is off by default.
 
 
 
@@ -33,6 +60,8 @@ rest_command:
     url: "http://{{ device_ip }}:9091/api/launch"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret display_launcher_access_code
     payload: '{"packageName":"{{ package_name }}"}'
 
   # Launch app with intent actions, data URIs, and extra string parameters
@@ -40,6 +69,8 @@ rest_command:
     url: "http://{{ device_ip }}:9091/api/launch-intent"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret display_launcher_access_code
     payload: >-
       {
         "packageName": "{{ package_name }}",
@@ -49,11 +80,14 @@ rest_command:
       }
     timeout: 10
 
-  # Trigger remote uninstall prompt on target device
+  # Trigger remote uninstall prompt on target device.
+  # Needs Remote install turned on in the device's settings overlay.
   display_launcher_uninstall_app:
     url: "http://{{ device_ip }}:9091/api/uninstall"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret display_launcher_access_code
     payload: '{"packageName":"{{ package_name }}"}'
 ```
 
@@ -223,7 +257,7 @@ script:
         example: "192.168.1.100"
       url:
         description: Destination HTTP/HTTPS URL
-        example: "[https://example.com](https://example.com)"
+        example: "https://example.com"
     sequence:
       - action: rest_command.display_launcher_launch_intent
         data:
@@ -385,8 +419,12 @@ script:
 1. **REST Command Timeout / Failure**:
    Validate API reachability directly via terminal:
    ```bash
-   curl -X GET [http://192.168.1.100:9091/api/apps](http://192.168.1.100:9091/api/apps)
+   curl -H 'X-Access-Code: 123456' http://192.168.1.100:9091/api/apps
    ```
+   - `401`: the code is missing or wrong. Check `secrets.yaml` against the code on the device.
+   - `403` with "Unrecognized Host header": the URL uses a hostname. Use the device's IP address.
+   - `403` with "Remote install/uninstall is turned off": turn on **Remote install** on the device.
+   - `429`: too many wrong codes. Wait the number of seconds in `Retry-After`, then fix the code.
 
 2. **Enable Home Assistant Debug Logging**:
    Add to `configuration.yaml` to inspect outgoing HTTP request payloads:
@@ -398,7 +436,7 @@ script:
    ```
 
 3. **App Does Not Reach Foreground**:
-   Ensure Display Launcher is registered as the default Home activity on the target Android device[cite: 8].
+   Ensure Display Launcher is registered as the default Home activity on the target Android device.
 
 4. **Intent Extras Unhandled**:
     - Verify parameter key case sensitivity.
@@ -440,12 +478,16 @@ rest_command:
     url: "http://{{ device_ip }}:9091/api/launch"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret display_launcher_access_code
     payload: '{"packageName":"{{ package_name }}"}'
 
   display_launcher_launch_intent:
     url: "http://{{ device_ip }}:9091/api/launch-intent"
     method: POST
     content_type: "application/json"
+    headers:
+      X-Access-Code: !secret display_launcher_access_code
     payload: >-
       {
         "packageName": "{{ package_name }}",

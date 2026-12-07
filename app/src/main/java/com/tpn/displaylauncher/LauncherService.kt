@@ -27,8 +27,11 @@ class LauncherService : Service() {
     private val monitoringRunnable = object : Runnable {
         override fun run() {
             try {
-                // Check if server is still alive
-                if (webServer == null || !webServer!!.isAlive) {
+                AppLauncher(applicationContext).cleanupOldApks()
+                // Check if server is still alive, unless it has been turned off on the device
+                if (!RemoteSettings.get(applicationContext).webServerEnabled) {
+                    if (webServer != null) stopWebServer()
+                } else if (webServer == null || !webServer!!.isAlive) {
                     Log.w(TAG, "Web server is not running. Attempting restart...")
                     startWebServer()
                 }
@@ -45,6 +48,10 @@ class LauncherService : Service() {
         private const val TAG = "LauncherService"
         const val NOTIFICATION_ID = 1
         const val CHANNEL_ID = "LauncherServiceChannel"
+        const val PORT = 9091
+
+        /** Sent by the settings overlay after the web server or remote install setting changes. */
+        const val ACTION_APPLY_SETTINGS = "com.tpn.displaylauncher.APPLY_SETTINGS"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -91,6 +98,7 @@ class LauncherService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "Service started")
         startForegroundService()
+        // Every start, including ACTION_APPLY_SETTINGS, applies the current on-device settings.
         startWebServer()
 
         return START_STICKY
@@ -107,7 +115,10 @@ class LauncherService : Service() {
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Display Launcher")
-            .setContentText("Web server running on port 9091")
+            .setContentText(
+                if (RemoteSettings.get(applicationContext).webServerEnabled) "Web server running on port $PORT"
+                else "Web server turned off"
+            )
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -133,8 +144,22 @@ class LauncherService : Service() {
         try {
             stopWebServer()
 
+            val settings = RemoteSettings.get(applicationContext)
+            if (!settings.webServerEnabled) {
+                Log.i(TAG, "Web server is turned off in settings")
+                return
+            }
+            settings.access.getOrCreateCode()
+
             val appLauncher = AppLauncher(applicationContext)
-            webServer = LauncherWebServer(9091, appLauncher)
+            webServer = LauncherWebServer(
+                port = PORT,
+                actions = appLauncher,
+                access = settings.access,
+                packageOpsEnabled = { settings.remotePackageOps },
+                assets = { path -> readAsset(path) },
+                tempDir = java.io.File(cacheDir, "http-tmp"),
+            )
             webServer?.start()
 
             Log.d(TAG, "Web server started successfully")
@@ -153,6 +178,13 @@ class LauncherService : Service() {
                 Log.e(TAG, "Max restart attempts reached. Service may need manual restart.")
             }
         }
+    }
+
+    private fun readAsset(path: String): String? = try {
+        assets.open(path).bufferedReader().use { it.readText() }
+    } catch (e: java.io.IOException) {
+        Log.e(TAG, "Missing web asset $path")
+        null
     }
 
     private fun stopWebServer() {

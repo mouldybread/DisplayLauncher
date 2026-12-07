@@ -16,10 +16,22 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
         </intent>
+        <!-- Lets the app find the system package installer, so a remote launch-intent cannot
+             reach it while remote install/uninstall is off -->
+        <intent>
+            <action android:name="android.intent.action.DELETE" />
+            <data android:scheme="package" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
     </queries>
 
     <application
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="Display Launcher"
         tools:targetApi="31">

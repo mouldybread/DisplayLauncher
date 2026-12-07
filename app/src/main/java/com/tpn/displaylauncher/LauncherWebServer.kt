@@ -5,397 +5,401 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import fi.iki.elonen.NanoHTTPD
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.NetworkInterface
+import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-class LauncherWebServer(port: Int, private val appLauncher: AppLauncher) : NanoHTTPD(port) {
+/** What the web server can ask the device to do. Implemented by [AppLauncher]. */
+interface LauncherActions {
+    val apkDir: File
+    fun getInstalledApps(): List<AppInfo>
+    fun launchApp(packageName: String): Boolean
+    fun launchAppWithIntent(packageName: String, action: String?, data: String?, extras: Map<String, Any>?): Boolean
+    fun uninstallApp(packageName: String): Boolean
+    fun installApkFromFile(apkFile: File): Boolean
+    fun installerPackages(): Set<String>
+    fun cleanupOldApks()
+}
+
+/**
+ * HTTP API and web UI on port 9091. Every request passes the guard pipeline in [serve] before
+ * any body is read; see docs/design/remote-auth.md.
+ */
+class LauncherWebServer(
+    port: Int,
+    private val actions: LauncherActions,
+    private val access: AccessControl,
+    private val packageOpsEnabled: () -> Boolean,
+    private val assets: (String) -> String?,
+    tempDir: File,
+    private val allowedHosts: () -> Collection<String> = ::localHostnames,
+) : NanoHTTPD(port) {
 
     private val gson = Gson()
+    private val uploadInProgress = AtomicBoolean(false)
+    private val configuredPort = port
 
-    companion object {
-        private const val TAG = "LauncherWebServer"
+    init {
+        setAsyncRunner(BoundedRunner(MAX_WORKERS, MAX_QUEUED))
+        setTempFileManagerFactory { DirTempFileManager(tempDir) }
     }
 
     override fun serve(session: IHTTPSession): Response {
-        return try {
-            val uri = session.uri
-            val method = session.method
-
-            Log.d(TAG, "Request: $method $uri")
-
-            when {
-                uri == "/" -> serveWebUI()
-                uri == "/api/apps" && method == Method.GET -> getApps()
-                uri == "/api/launch" && method == Method.POST -> launchApp(session)
-                uri == "/api/launch-intent" && method == Method.POST -> launchAppWithIntent(session)
-                uri == "/api/uninstall" && method == Method.POST -> uninstallApp(session)
-                uri == "/api/upload-apk" && method == Method.POST -> uploadApk(session)
-                uri == "/api/health" && method == Method.GET -> healthCheck()
-                else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
-            }
+        val response = try {
+            route(session)
         } catch (e: Exception) {
-            Log.e(TAG, "Error serving request: ${e.message}", e)
-            createJsonResponse(false, "Server error: ${e.message}")
+            Log.e(TAG, "Unexpected error serving request (${e.javaClass.simpleName})")
+            internalError()
+        }
+        addSecurityHeaders(response)
+        return response
+    }
+
+    private fun route(session: IHTTPSession): Response {
+        val uri = session.uri ?: "/"
+        val method = session.method
+        val headers = session.headers
+        val host = headers["host"]
+        Log.d(TAG, "Request: $method $uri")
+
+        // 1. DNS rebinding: only the device's own addresses and loopback name this server.
+        if (!RequestGuard.isAllowedHost(host, allowedHosts(), configuredPort)) {
+            return rejected(Response.Status.FORBIDDEN, "Unrecognized Host header. Use the device's IP address.")
+        }
+        // 2. Methods.
+        if (method != Method.GET && method != Method.HEAD && method != Method.POST) {
+            return rejected(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed.").apply {
+                addHeader("Allow", "GET, HEAD, POST")
+            }
+        }
+        // 3. Size, from Content-Length, before anything is read.
+        val length = RequestGuard.contentLength(headers["content-length"])
+        if (method == Method.POST) {
+            if (uri == "/api/upload-apk") {
+                if (length == null) return rejected(Response.Status.LENGTH_REQUIRED, "Content-Length required.")
+                if (length < 0 || length > RequestGuard.MAX_UPLOAD_BYTES) {
+                    return rejected(Response.Status.PAYLOAD_TOO_LARGE, "Upload too large.")
+                }
+            } else if (length != null && (length < 0 || length > RequestGuard.MAX_BODY_BYTES)) {
+                return rejected(Response.Status.PAYLOAD_TOO_LARGE, "Request body too large.")
+            }
+            // 4. CSRF: a POST from a browser page must come from this server's own pages.
+            if (!RequestGuard.isSameOrigin(headers["origin"], headers["referer"], host)) {
+                return rejected(Response.Status.FORBIDDEN, "Cross-origin request refused.")
+            }
+        }
+
+        // Public routes.
+        when (uri) {
+            "/api/health" -> return if (method == Method.POST) notFound() else jsonResponse(true, "Server is running")
+            "/api/login" -> return if (method == Method.POST) login(session, length) else notFound()
+            "/login.js" -> return asset("web/login.js", MIME_JS)
+            "/session.js" -> return asset("web/session.js", MIME_JS)
+            "/style.css" -> return asset("web/style.css", MIME_CSS)
+        }
+
+        // 5. Authentication.
+        val auth = authenticate(session)
+        if (auth.outcome != AccessControl.Outcome.OK) {
+            return if (uri == "/" && method != Method.POST && auth.outcome == AccessControl.Outcome.MISSING) {
+                asset("web/login.html", MIME_HTML_UTF8)
+            } else {
+                authFailure(auth)
+            }
+        }
+
+        // 6. Package operations need their own on-device setting.
+        if ((uri == "/api/uninstall" || uri == "/api/upload-apk") && !packageOpsEnabled()) {
+            return rejected(Response.Status.FORBIDDEN, "Remote install/uninstall is turned off on the device.")
+        }
+
+        // 7. Handlers.
+        val get = method != Method.POST
+        return when (uri) {
+            "/" -> if (get) asset("web/index.html", MIME_HTML_UTF8) else notFound()
+            "/app.js" -> if (get) asset("web/app.js", MIME_JS) else notFound()
+            "/api/apps" -> if (get) getApps() else notFound()
+            "/api/settings" -> if (get) settings() else notFound()
+            "/api/launch" -> if (!get) launchApp(session, length) else notFound()
+            "/api/launch-intent" -> if (!get) launchAppWithIntent(session, length) else notFound()
+            "/api/uninstall" -> if (!get) uninstallApp(session, length) else notFound()
+            "/api/upload-apk" -> if (!get) uploadApk(session) else notFound()
+            "/api/logout" -> if (!get) logout(session) else notFound()
+            else -> notFound()
         }
     }
 
-    private fun healthCheck(): Response {
-        return createJsonResponse(true, "Server is running")
+    // ---- Access control -------------------------------------------------------------------
+
+    private fun authenticate(session: IHTTPSession): AccessControl.Result {
+        val headers = session.headers
+        val token = readCookie(headers["cookie"], COOKIE_NAME)
+        if (token != null && access.isValidSession(token)) return AccessControl.Result(AccessControl.Outcome.OK)
+        val code = headers["x-access-code"] ?: return AccessControl.Result(AccessControl.Outcome.MISSING)
+        return access.checkCode(clientAddress(session), code)
     }
 
-    private fun serveWebUI(): Response {
-        val html = """
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Display Launcher - Control Panel</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            min-height: 100vh;
-            padding: 20px;
-        }
-        .container {
-            max-width: 900px;
-            margin: 0 auto;
-            background: white;
-            border-radius: 12px;
-            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
-            overflow: hidden;
-        }
-        .header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 30px;
-        }
-        h1 { font-size: 28px; margin-bottom: 10px; }
-        .subtitle { opacity: 0.9; font-size: 14px; }
-        .content { padding: 30px; }
-        .search-box {
-            width: 100%;
-            padding: 12px 20px;
-            border: 2px solid #e0e0e0;
-            border-radius: 8px;
-            font-size: 16px;
-            margin-bottom: 20px;
-            transition: border-color 0.3s;
-        }
-        .search-box:focus {
-            outline: none;
-            border-color: #667eea;
-        }
-        .upload-section {
-            margin-bottom: 20px;
-            padding: 20px;
-            background: #f8f9fa;
-            border-radius: 8px;
-            border: 1px solid #e0e0e0;
-        }
-        .upload-section h2 {
-            font-size: 18px;
-            margin-bottom: 12px;
-            color: #333;
-        }
-        .file-input {
-            display: block;
-            width: 100%;
-            padding: 10px;
-            margin-bottom: 10px;
-            border: 2px dashed #667eea;
-            border-radius: 6px;
-            background: white;
-        }
-        .app-list { display: grid; gap: 12px; }
-        .app-item {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 16px 20px;
-            background: #f8f9fa;
-            border-radius: 8px;
-            border: 1px solid #e0e0e0;
-            transition: all 0.3s;
-        }
-        .app-item:hover {
-            border-color: #667eea;
-            box-shadow: 0 2px 8px rgba(102, 126, 234, 0.2);
-        }
-        .app-info h3 {
-            font-size: 16px;
-            margin-bottom: 4px;
-            color: #333;
-        }
-        .app-info p {
-            font-size: 12px;
-            color: #666;
-        }
-        .app-actions {
-            display: flex;
-            gap: 8px;
-        }
-        .launch-btn {
-            padding: 10px 24px;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 14px;
-            font-weight: 600;
-            transition: transform 0.2s, box-shadow 0.2s;
-        }
-        .launch-btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
-        }
-        .launch-btn:active {
-            transform: translateY(0);
-        }
-        .uninstall-btn {
-            padding: 10px 20px;
-            background: #dc3545;
-            color: white;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 14px;
-            font-weight: 600;
-            transition: all 0.2s;
-        }
-        .uninstall-btn:hover {
-            background: #c82333;
-            transform: translateY(-2px);
-        }
-        .loading { text-align: center; padding: 40px; color: #666; }
-        .message {
-            padding: 12px;
-            margin-bottom: 20px;
-            border-radius: 6px;
-            display: none;
-        }
-        .message.success { background: #d4edda; color: #155724; display: block; }
-        .message.error { background: #f8d7da; color: #721c24; display: block; }
-        .status-indicator {
-            display: inline-block;
-            width: 8px;
-            height: 8px;
-            border-radius: 50%;
-            background: #28a745;
-            margin-right: 8px;
-            animation: pulse 2s infinite;
-        }
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.5; }
-        }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1><span class="status-indicator"></span>🚀 Display Launcher</h1>
-            <p class="subtitle">Control Panel - Launch apps remotely via API</p>
-        </div>
-        <div class="content">
-            <div id="message" class="message"></div>
-            
-            <div class="upload-section">
-                <h2>📦 Install APK</h2>
-                <input type="file" id="apkFile" accept=".apk" class="file-input">
-                <button onclick="uploadApk()" class="launch-btn">Upload & Install</button>
-            </div>
-            
-            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
-            <div id="appList" class="loading">Loading apps...</div>
-        </div>
-    </div>
-    
-    <script>
-        let allApps = [];
-        let healthCheckInterval;
-        
-        async function loadApps() {
-            try {
-                const response = await fetch('/api/apps');
-                allApps = await response.json();
-                renderApps(allApps);
-                startHealthCheck();
-            } catch (error) {
-                document.getElementById('appList').innerHTML = '<p style="color: red;">Error loading apps. Server may be down.</p>';
-                setTimeout(loadApps, 5000);
-            }
-        }
-        
-        function startHealthCheck() {
-            if (healthCheckInterval) clearInterval(healthCheckInterval);
-            healthCheckInterval = setInterval(async () => {
-                try {
-                    const response = await fetch('/api/health');
-                    if (!response.ok) throw new Error('Health check failed');
-                } catch (error) {
-                    console.error('Server health check failed');
-                }
-            }, 30000);
-        }
-        
-        function renderApps(apps) {
-            const appList = document.getElementById('appList');
-            if (apps.length === 0) {
-                appList.innerHTML = '<p style="text-align: center; color: #666;">No apps found</p>';
-                return;
-            }
-            
-            appList.className = 'app-list';
-            appList.innerHTML = apps.map(function(app) {
-                return '<div class="app-item"><div class="app-info"><h3>' + app.name + '</h3><p>' + app.packageName + '</p></div><div class="app-actions"><button class="launch-btn" onclick="launchApp(\'' + app.packageName.replace(/'/g, "\\'") + '\', \'' + app.name.replace(/'/g, "\\'") + '\')">Launch</button><button class="uninstall-btn" onclick="uninstallApp(\'' + app.packageName.replace(/'/g, "\\'") + '\', \'' + app.name.replace(/'/g, "\\'") + '\')">Uninstall</button></div></div>';
-            }).join('');
-        }
-        
-        async function launchApp(packageName, appName) {
-            try {
-                const response = await fetch('/api/launch', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ packageName: packageName })
-                });
-                
-                const result = await response.json();
-                showMessage(result.success ? 'success' : 'error', 
-                           result.success ? 'Launched ' + appName : result.message);
-            } catch (error) {
-                showMessage('error', 'Failed to launch app. Server may be down.');
-            }
-        }
-        
-        async function uninstallApp(packageName, appName) {
-            if (!confirm('Uninstall ' + appName + '?')) return;
-            
-            try {
-                const response = await fetch('/api/uninstall', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ packageName: packageName })
-                });
-                
-                const result = await response.json();
-                showMessage(result.success ? 'success' : 'error', result.message);
-                
-                if (result.success) {
-                    setTimeout(loadApps, 2000);
-                }
-            } catch (error) {
-                showMessage('error', 'Failed to uninstall app. Server may be down.');
-            }
-        }
-        
-        async function uploadApk() {
-            const fileInput = document.getElementById('apkFile');
-            if (!fileInput.files.length) {
-                showMessage('error', 'Please select an APK file');
-                return;
-            }
-            
-            showMessage('success', 'Uploading APK...');
-            
-            const formData = new FormData();
-            formData.append('file', fileInput.files[0]);
-            
-            try {
-                const response = await fetch('/api/upload-apk', {
-                    method: 'POST',
-                    body: formData
-                });
-                
-                const result = await response.json();
-                showMessage(result.success ? 'success' : 'error', result.message);
-                
-                if (result.success) {
-                    fileInput.value = '';
-                    setTimeout(loadApps, 3000);
-                }
-            } catch (error) {
-                showMessage('error', 'Failed to upload APK. Server may be down.');
-            }
-        }
-        
-        function showMessage(type, text) {
-            const msg = document.getElementById('message');
-            msg.className = 'message ' + type;
-            msg.textContent = text;
-            setTimeout(function() { msg.className = 'message'; }, 3000);
-        }
-        
-        document.getElementById('searchBox').addEventListener('input', function(e) {
-            const query = e.target.value.toLowerCase();
-            const filtered = allApps.filter(function(app) {
-                return app.name.toLowerCase().includes(query) || 
-                       app.packageName.toLowerCase().includes(query);
-            });
-            renderApps(filtered);
-        });
-        
-        loadApps();
-    </script>
-</body>
-</html>
-        """
+    private fun authFailure(result: AccessControl.Result): Response = when (result.outcome) {
+        AccessControl.Outcome.LOCKED -> rejected(
+            Response.Status.TOO_MANY_REQUESTS,
+            "Too many wrong codes. Try again in ${result.retryAfterSeconds} seconds."
+        ).apply { addHeader("Retry-After", result.retryAfterSeconds.toString()) }
+        AccessControl.Outcome.WRONG_CODE -> rejected(Response.Status.UNAUTHORIZED, "Wrong access code.")
+        else -> rejected(
+            Response.Status.UNAUTHORIZED,
+            "Access code required. Log in with POST /api/login or send the X-Access-Code header."
+        )
+    }
 
-        return newFixedLengthResponse(Response.Status.OK, "text/html", html)
+    private fun login(session: IHTTPSession, length: Long?): Response {
+        val body = readBody(session, length)
+        val code = parseLoginCode(body, session.headers["content-type"])
+        val result = access.checkCode(clientAddress(session), code)
+        if (result.outcome != AccessControl.Outcome.OK) {
+            Log.i(TAG, "Login refused (${result.outcome})")
+            return authFailure(result)
+        }
+        val token = access.issueSession()
+        Log.i(TAG, "Login succeeded")
+        return jsonResponse(true, "Logged in").apply {
+            addHeader("Set-Cookie", sessionCookie(token, SESSION_MAX_AGE_SECONDS))
+        }
+    }
+
+    private fun logout(session: IHTTPSession): Response {
+        access.revokeSession(readCookie(session.headers["cookie"], COOKIE_NAME))
+        return jsonResponse(true, "Logged out").apply { addHeader("Set-Cookie", sessionCookie("", 0)) }
+    }
+
+    private fun parseLoginCode(body: String, contentType: String?): String? {
+        if (contentType?.contains("application/json", ignoreCase = true) == true) {
+            return try {
+                gson.fromJson(body, JsonObject::class.java)?.get("code")?.takeIf { it.isJsonPrimitive }?.asString
+            } catch (e: Exception) {
+                null
+            }
+        }
+        for (pair in body.split("&")) {
+            val parts = pair.split("=", limit = 2)
+            if (parts.size == 2 && parts[0] == "code") {
+                return try {
+                    java.net.URLDecoder.decode(parts[1], "UTF-8")
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        }
+        return null
+    }
+
+    // ---- Handlers -------------------------------------------------------------------------
+
+    private fun settings(): Response {
+        val json = gson.toJson(mapOf("remotePackageOps" to packageOpsEnabled()))
+        return newFixedLengthResponse(Response.Status.OK, MIME_JSON, json)
     }
 
     private fun getApps(): Response {
         return try {
-            val apps = appLauncher.getInstalledApps()
-            val json = gson.toJson(apps)
-            newFixedLengthResponse(Response.Status.OK, "application/json", json)
+            newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(actions.getInstalledApps()))
         } catch (e: Exception) {
-            Log.e(TAG, "Error getting apps: ${e.message}", e)
-            createJsonResponse(false, "Error: ${e.message}")
+            Log.e(TAG, "Error getting apps (${e.javaClass.simpleName})")
+            internalError()
         }
     }
 
-    private fun launchApp(session: IHTTPSession): Response {
-        val map = HashMap<String, String>()
+    private fun launchApp(session: IHTTPSession, length: Long?): Response {
+        val json = readJson(session, length) ?: return jsonResponse(false, "Invalid JSON body")
+        val packageName = stringField(json, "packageName")
+        if (packageName.isNullOrEmpty()) return jsonResponse(false, "Package name is required")
+        return if (actions.launchApp(packageName)) {
+            jsonResponse(true, "App launched successfully")
+        } else {
+            jsonResponse(false, "Failed to launch app")
+        }
+    }
+
+    private fun launchAppWithIntent(session: IHTTPSession, length: Long?): Response {
+        val json = readJson(session, length) ?: return jsonResponse(false, "Invalid JSON body")
+        val packageName = stringField(json, "packageName")
+        val action = stringField(json, "action")
+        val data = stringField(json, "data")
+        val extras = parseExtras(json)
+        if (packageName.isNullOrEmpty()) return jsonResponse(false, "Package name is required")
+
+        if (!packageOpsEnabled() &&
+            IntentPolicy.isPackageOperation(packageName, action, actions.installerPackages())
+        ) {
+            return rejected(Response.Status.FORBIDDEN, "Remote install/uninstall is turned off on the device.")
+        }
+        // Intent data and extras are deliberately not logged.
+        return if (actions.launchAppWithIntent(packageName, action, data, extras)) {
+            jsonResponse(true, "App launched successfully with intent")
+        } else {
+            jsonResponse(false, "Failed to launch app with intent")
+        }
+    }
+
+    private fun uninstallApp(session: IHTTPSession, length: Long?): Response {
+        val json = readJson(session, length) ?: return jsonResponse(false, "Invalid JSON body")
+        val packageName = stringField(json, "packageName")
+        if (packageName.isNullOrEmpty()) return jsonResponse(false, "Package name is required")
+        return if (actions.uninstallApp(packageName)) {
+            jsonResponse(true, "Uninstall dialog opened")
+        } else {
+            jsonResponse(false, "Failed to open uninstall dialog")
+        }
+    }
+
+    private fun uploadApk(session: IHTTPSession): Response {
+        if (!uploadInProgress.compareAndSet(false, true)) {
+            return rejected(Response.Status.CONFLICT, "Another upload is in progress.")
+        }
+        var apkFile: File? = null
         try {
-            session.parseBody(map)
-            val body = map["postData"] ?: ""
-            val jsonObject = gson.fromJson(body, JsonObject::class.java)
-            val packageName = jsonObject.get("packageName")?.asString
-
-            if (packageName.isNullOrEmpty()) {
-                return createJsonResponse(false, "Package name is required")
+            actions.cleanupOldApks()
+            val files = HashMap<String, String>()
+            session.parseBody(files)
+            val tempPath = files["file"] ?: return jsonResponse(false, "No file uploaded")
+            val tempFile = File(tempPath)
+            if (tempFile.length() > RequestGuard.MAX_APK_BYTES) {
+                tempFile.delete()
+                return rejected(Response.Status.PAYLOAD_TOO_LARGE, "Upload too large.")
             }
-
-            val success = appLauncher.launchApp(packageName)
-            return if (success) {
-                createJsonResponse(true, "App launched successfully")
+            val apkDir = actions.apkDir
+            if (!apkDir.exists()) apkDir.mkdirs()
+            // The client's filename is never used.
+            apkFile = File(apkDir, "uploaded_${System.currentTimeMillis()}.apk")
+            tempFile.copyTo(apkFile, overwrite = true)
+            tempFile.delete()
+            return if (actions.installApkFromFile(apkFile)) {
+                jsonResponse(true, "Install dialog opened for uploaded APK")
             } else {
-                createJsonResponse(false, "Failed to launch app")
+                apkFile.delete()
+                jsonResponse(false, "Failed to open install dialog")
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Error launching app: ${e.message}", e)
-            return createJsonResponse(false, "Error: ${e.message}")
+            Log.e(TAG, "Error uploading APK (${e.javaClass.simpleName})")
+            apkFile?.delete()
+            return internalError()
+        } finally {
+            uploadInProgress.set(false)
         }
     }
 
-    private fun launchAppWithIntent(session: IHTTPSession): Response {
-        val map = HashMap<String, String>()
-        try {
-            session.parseBody(map)
-            val body = map["postData"] ?: ""
-            val jsonObject = gson.fromJson(body, JsonObject::class.java)
+    // ---- Helpers --------------------------------------------------------------------------
 
-            val packageName = jsonObject.get("packageName")?.asString
-            val action = jsonObject.get("action")?.asString
-            val data = jsonObject.get("data")?.asString
+    /** Reads exactly the declared body, which the guard has already capped. */
+    private fun readBody(session: IHTTPSession, length: Long?): String {
+        val size = (length ?: 0L).toInt()
+        if (size <= 0) return ""
+        val buffer = ByteArray(size)
+        val input: InputStream = session.inputStream
+        var read = 0
+        while (read < size) {
+            val n = input.read(buffer, read, size - read)
+            if (n < 0) break
+            read += n
+        }
+        return String(buffer, 0, read, Charsets.UTF_8)
+    }
 
-            // Parse extras supporting native types
+    private fun readJson(session: IHTTPSession, length: Long?): JsonObject? = try {
+        gson.fromJson(readBody(session, length), JsonObject::class.java)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun stringField(json: JsonObject, name: String): String? {
+        val value = json.get(name) ?: return null
+        return if (value.isJsonPrimitive) value.asString else null
+    }
+
+    private fun asset(path: String, mime: String): Response {
+        val content = assets(path) ?: return internalError()
+        return newFixedLengthResponse(Response.Status.OK, mime, content)
+    }
+
+    private fun jsonResponse(success: Boolean, message: String): Response =
+        newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(mapOf("success" to success, "message" to message)))
+
+    private fun rejected(status: Response.IStatus, message: String): Response {
+        val response = newFixedLengthResponse(status, MIME_JSON, gson.toJson(mapOf("success" to false, "message" to message)))
+        // The request body may be unread, so do not reuse the connection.
+        response.closeConnection(true)
+        return response
+    }
+
+    /** A known path with the wrong method keeps its pre-#3 404; statuses for those are P6. */
+    private fun notFound(): Response = newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
+
+    private fun internalError(): Response = jsonResponse(false, "Internal error. Check the device log.")
+
+    companion object {
+        private const val TAG = "LauncherWebServer"
+        const val COOKIE_NAME = "dl_session"
+        const val SESSION_MAX_AGE_SECONDS = 365L * 24 * 60 * 60
+        const val MAX_WORKERS = 8
+        const val MAX_QUEUED = 16
+        private const val MIME_JSON = "application/json"
+        private const val MIME_JS = "application/javascript; charset=utf-8"
+        private const val MIME_CSS = "text/css; charset=utf-8"
+        private const val MIME_HTML_UTF8 = "text/html; charset=utf-8"
+
+        const val CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; " +
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; " +
+            "form-action 'self'; object-src 'none'"
+
+        fun addSecurityHeaders(response: Response) {
+            response.addHeader("X-Frame-Options", "DENY")
+            response.addHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            response.addHeader("X-Content-Type-Options", "nosniff")
+            response.addHeader("Referrer-Policy", "same-origin")
+            response.addHeader("Cache-Control", "no-store")
+            response.addHeader("Cross-Origin-Resource-Policy", "same-origin")
+        }
+
+        fun sessionCookie(value: String, maxAgeSeconds: Long) =
+            "$COOKIE_NAME=$value; Max-Age=$maxAgeSeconds; Path=/; HttpOnly; SameSite=Strict"
+
+        fun readCookie(header: String?, name: String): String? {
+            if (header == null) return null
+            for (part in header.split(";")) {
+                val trimmed = part.trim()
+                if (trimmed.startsWith("$name=")) return trimmed.substring(name.length + 1)
+            }
+            return null
+        }
+
+        /** The socket peer address set by NanoHTTPD; request headers never change it. */
+        fun clientAddress(session: IHTTPSession): String = session.remoteIpAddress ?: "unknown"
+
+        /** Loopback names plus every current interface address, in Host-header form. */
+        fun localHostnames(): Collection<String> {
+            val names = mutableSetOf("127.0.0.1", "localhost", "[::1]")
+            try {
+                for (nif in Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                    for (address in Collections.list(nif.inetAddresses)) {
+                        address.hostAddress?.let { names.add(RequestGuard.hostForm(it)) }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not list network interfaces (${e.javaClass.simpleName})")
+            }
+            return names
+        }
+
+        /** Parses intent extras: extra_string with smart typing, and extra_* fields keeping JSON types. */
+        fun parseExtras(json: JsonObject): Map<String, Any> {
             val extras = mutableMapOf<String, Any>()
-
-            // Format 1: extra_string parameter with smart-type conversion
-            jsonObject.get("extra_string")?.asString?.let { extraString ->
+            json.get("extra_string")?.takeIf { it.isJsonPrimitive }?.asString?.let { extraString ->
                 extraString.split(",").forEach { pair ->
                     val parts = pair.split(":", limit = 2)
                     if (parts.size == 2) {
@@ -412,9 +416,7 @@ class LauncherWebServer(port: Int, private val appLauncher: AppLauncher) : NanoH
                     }
                 }
             }
-
-            // Format 2: individual extra_* parameters preserving JSON types
-            jsonObject.entrySet().forEach { (key, value) ->
+            json.entrySet().forEach { (key, value) ->
                 if (key.startsWith("extra_") && key != "extra_string") {
                     val extraKey = key.removePrefix("extra_")
                     if (value.isJsonPrimitive) {
@@ -427,11 +429,7 @@ class LauncherWebServer(port: Int, private val appLauncher: AppLauncher) : NanoH
                                     extras[extraKey] = primitive.asDouble
                                 } else {
                                     val longVal = primitive.asLong
-                                    if (longVal in Int.MIN_VALUE..Int.MAX_VALUE) {
-                                        extras[extraKey] = longVal.toInt()
-                                    } else {
-                                        extras[extraKey] = longVal
-                                    }
+                                    extras[extraKey] = if (longVal in Int.MIN_VALUE..Int.MAX_VALUE) longVal.toInt() else longVal
                                 }
                             }
                             primitive.isString -> extras[extraKey] = primitive.asString
@@ -441,85 +439,57 @@ class LauncherWebServer(port: Int, private val appLauncher: AppLauncher) : NanoH
                     }
                 }
             }
-
-            if (packageName.isNullOrEmpty()) {
-                return createJsonResponse(false, "Package name is required")
-            }
-
-            Log.d(TAG, "Launch intent: package=$packageName, action=$action, data=$data, extras=$extras")
-
-            val success = appLauncher.launchAppWithIntent(packageName, action, data, extras)
-            return if (success) {
-                createJsonResponse(true, "App launched successfully with intent")
-            } else {
-                createJsonResponse(false, "Failed to launch app with intent")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error launching app with intent: ${e.message}", e)
-            return createJsonResponse(false, "Error: ${e.message}")
+            return extras
         }
     }
 
-    private fun uninstallApp(session: IHTTPSession): Response {
-        val map = HashMap<String, String>()
-        try {
-            session.parseBody(map)
-            val body = map["postData"] ?: ""
-            val jsonObject = gson.fromJson(body, JsonObject::class.java)
-            val packageName = jsonObject.get("packageName")?.asString
+    /** Fixed worker pool instead of NanoHTTPD's thread per connection. */
+    class BoundedRunner(threads: Int, queue: Int) : AsyncRunner {
+        private val running = Collections.synchronizedSet(mutableSetOf<ClientHandler>())
+        private val executor = ThreadPoolExecutor(
+            threads, threads, 30, TimeUnit.SECONDS, ArrayBlockingQueue(queue)
+        ).apply { allowCoreThreadTimeOut(true) }
 
-            if (packageName.isNullOrEmpty()) {
-                return createJsonResponse(false, "Package name is required")
-            }
+        override fun closeAll() {
+            synchronized(running) { running.toList() }.forEach { it.close() }
+        }
 
-            val success = appLauncher.uninstallApp(packageName)
-            return if (success) {
-                createJsonResponse(true, "Uninstall dialog opened")
-            } else {
-                createJsonResponse(false, "Failed to open uninstall dialog")
+        override fun closed(clientHandler: ClientHandler) {
+            running.remove(clientHandler)
+        }
+
+        override fun exec(clientHandler: ClientHandler) {
+            running.add(clientHandler)
+            try {
+                executor.execute(clientHandler)
+            } catch (e: RejectedExecutionException) {
+                running.remove(clientHandler)
+                clientHandler.close()
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error uninstalling app: ${e.message}", e)
-            return createJsonResponse(false, "Error: ${e.message}")
         }
     }
 
-    private fun uploadApk(session: IHTTPSession): Response {
-        var apkFile: File? = null
-        try {
-            val files = HashMap<String, String>()
-            session.parseBody(files)
+    /** Keeps NanoHTTPD's temp files in an app-private directory and deletes them per request. */
+    class DirTempFileManager(private val dir: File) : TempFileManager {
+        private val files = mutableListOf<File>()
 
-            val tempFile = files["file"]
-            if (tempFile == null) {
-                return createJsonResponse(false, "No file uploaded")
+        override fun createTempFile(filenameHint: String?): TempFile {
+            if (!dir.exists()) dir.mkdirs()
+            val file = File.createTempFile("nh-", ".tmp", dir)
+            files.add(file)
+            return object : TempFile {
+                override fun delete() {
+                    file.delete()
+                }
+                override fun getName(): String = file.absolutePath
+                @Throws(IOException::class)
+                override fun open(): OutputStream = file.outputStream()
             }
-
-            val apkDir = File(appLauncher.context.cacheDir, "apk")
-            if (!apkDir.exists()) apkDir.mkdirs()
-
-            apkFile = File(apkDir, "uploaded_${System.currentTimeMillis()}.apk")
-            File(tempFile).copyTo(apkFile, overwrite = true)
-
-            File(tempFile).delete()
-
-            val success = appLauncher.installApkFromFile(apkFile)
-
-            return if (success) {
-                createJsonResponse(true, "Install dialog opened for uploaded APK")
-            } else {
-                createJsonResponse(false, "Failed to open install dialog")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error uploading APK: ${e.message}", e)
-            apkFile?.delete()
-            return createJsonResponse(false, "Error: ${e.message}")
         }
-    }
 
-    private fun createJsonResponse(success: Boolean, message: String): Response {
-        val response = mapOf("success" to success, "message" to message)
-        val json = gson.toJson(response)
-        return newFixedLengthResponse(Response.Status.OK, "application/json", json)
+        override fun clear() {
+            files.forEach { it.delete() }
+            files.clear()
+        }
     }
 }

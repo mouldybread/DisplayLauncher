@@ -1,0 +1,177 @@
+name: PR checks
+
+# The PR gate for master (#3). Verification is deferred while a PR is a draft: every job is
+# skipped, so the "PR gate" check fails on drafts by design and passes only when a ready PR's
+# mandatory jobs all succeed. No secrets are used; signing stays in build-release.yml.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [master]
+  push:
+    branches: [master]
+
+concurrency:
+  group: pr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build, lint and unit tests
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # gradlew is committed without the executable bit, so it runs through bash.
+      # Lint fails the job on errors only; warnings are in the report artifact.
+      - name: Build debug APK, lint and run unit tests
+        run: bash ./gradlew --stacktrace :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-test-results
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 14
+
+  codeql:
+    name: CodeQL (java-kotlin)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # build-mode none skips Kotlin, which is all of this app's code, so CodeQL watches a
+      # real compile instead.
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+
+      # No daemon and no build cache, so every Kotlin compile runs under the extractor.
+      - name: Build
+        run: bash ./gradlew --no-daemon --no-build-cache --stacktrace :app:assembleDebug
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: "/language:java-kotlin"
+
+  dependency-submission:
+    name: Submit dependency graph
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The only job with write access: it submits the resolved Gradle dependency graph, which
+    # dependency review needs because Gradle has no static manifest GitHub can read.
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The action runs ./gradlew directly; the bit is set in the runner's checkout only.
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Generate and submit dependency graph
+        uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    needs: dependency-submission
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          retry-on-snapshot-warnings: true
+
+  gate:
+    name: PR gate
+    if: always()
+    needs: [build, codeql, dependency-submission, dependency-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Fails unless every mandatory job succeeded; skipped counts as failed. Dependency review
+      # only runs on pull requests, so on pushes to master it may be skipped.
+      - name: Check required jobs
+        env:
+          EVENT: ${{ github.event_name }}
+          BUILD: ${{ needs.build.result }}
+          CODEQL: ${{ needs.codeql.result }}
+          SUBMISSION: ${{ needs.dependency-submission.result }}
+          REVIEW: ${{ needs.dependency-review.result }}
+        run: |
+          echo "build=$BUILD codeql=$CODEQL dependency-submission=$SUBMISSION dependency-review=$REVIEW"
+          fail=0
+          for result in "$BUILD" "$CODEQL" "$SUBMISSION"; do
+            [ "$result" = "success" ] || fail=1
+          done
+          if [ "$EVENT" = "pull_request" ]; then
+            [ "$REVIEW" = "success" ] || fail=1
+          fi
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::A mandatory job did not succeed. Draft PRs always fail this check; mark the PR ready to run the checks."
+            exit 1
+          fi
+          echo "All mandatory jobs succeeded."

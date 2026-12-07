@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and lower. The access code and sessions must never leave the device. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="remote_access.xml" />
+</full-backup-content>

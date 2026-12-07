@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Display Launcher - Log in</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Display Launcher</h1>
+            <p class="subtitle">Enter the access code shown in the launcher's settings on the device</p>
+        </div>
+        <div class="content">
+            <div id="message" class="message"></div>
+            <form id="loginForm" class="login-form" method="post" action="/api/login">
+                <label for="code">Access code</label>
+                <input type="text" id="code" name="code" class="search-box code-input"
+                       inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required autofocus>
+                <button type="submit" class="launch-btn">Log in</button>
+                <p class="hint">On the device: open Settings in the launcher to see or change the code.</p>
+            </form>
+        </div>
+    </div>
+    <script src="/session.js"></script>
+    <script src="/login.js"></script>
+</body>
+</html>

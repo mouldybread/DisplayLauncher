@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Display Launcher - Control Panel</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="header-row">
+                <div>
+                    <h1><span class="status-indicator"></span>🚀 Display Launcher</h1>
+                    <p class="subtitle">Control Panel - Launch apps remotely via API</p>
+                </div>
+                <button type="button" id="logoutBtn" class="logout-btn">Log out</button>
+            </div>
+        </div>
+        <div class="content">
+            <div id="message" class="message"></div>
+
+            <div id="uploadSection" class="upload-section hidden">
+                <h2>📦 Install APK</h2>
+                <input type="file" id="apkFile" accept=".apk" class="file-input">
+                <button type="button" id="uploadBtn" class="launch-btn">Upload &amp; Install</button>
+            </div>
+
+            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
+            <div id="appList" class="loading">Loading apps...</div>
+        </div>
+    </div>
+    <script src="/session.js"></script>
+    <script src="/app.js"></script>
+</body>
+</html>

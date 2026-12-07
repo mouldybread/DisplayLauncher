@@ -10,9 +10,12 @@ data class AppInfo(
     val packageName: String
 )
 
-class AppLauncher(val context: Context) {
+class AppLauncher(val context: Context) : LauncherActions {
 
-    fun getInstalledApps(): List<AppInfo> {
+    override val apkDir: File
+        get() = File(context.cacheDir, "apk")
+
+    override fun getInstalledApps(): List<AppInfo> {
         val packageManager = context.packageManager
 
         // Query for apps that have a launcher activity (includes user-installed + system launchable apps)
@@ -37,7 +40,7 @@ class AppLauncher(val context: Context) {
             .sortedBy { it.name.lowercase() }
     }
 
-    fun launchApp(packageName: String): Boolean {
+    override fun launchApp(packageName: String): Boolean {
         return try {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName)
             if (intent != null) {
@@ -52,11 +55,11 @@ class AppLauncher(val context: Context) {
         }
     }
 
-    fun launchAppWithIntent(
+    override fun launchAppWithIntent(
         packageName: String,
-        action: String? = null,
-        data: String? = null,
-        extras: Map<String, Any>? = null
+        action: String?,
+        data: String?,
+        extras: Map<String, Any>?
     ): Boolean {
         return try {
             val intent = if (action != null) {
@@ -103,7 +106,7 @@ class AppLauncher(val context: Context) {
                 false
             }
         } catch (e: Exception) {
-            android.util.Log.e("AppLauncher", "Failed to launch with intent: ${e.message}", e)
+            android.util.Log.e("AppLauncher", "Failed to launch with intent (${e.javaClass.simpleName})")
             false
         }
     }
@@ -121,7 +124,7 @@ class AppLauncher(val context: Context) {
         }
     }
 
-    fun uninstallApp(packageName: String): Boolean {
+    override fun uninstallApp(packageName: String): Boolean {
         return try {
             val intent = Intent(context, UninstallActivity::class.java).apply {
                 putExtra("packageName", packageName)
@@ -135,7 +138,7 @@ class AppLauncher(val context: Context) {
         }
     }
 
-    fun installApkFromFile(apkFile: File): Boolean {
+    override fun installApkFromFile(apkFile: File): Boolean {
         return try {
             val intent = Intent(context, InstallActivity::class.java).apply {
                 putExtra("apkPath", apkFile.absolutePath)
@@ -154,9 +157,9 @@ class AppLauncher(val context: Context) {
         }
     }
 
-    fun cleanupOldApks() {
+    override fun cleanupOldApks() {
         try {
-            val apkDir = File(context.cacheDir, "apk")
+            val apkDir = this.apkDir
             if (apkDir.exists()) {
                 val now = System.currentTimeMillis()
                 apkDir.listFiles()?.forEach { file ->
@@ -169,5 +172,26 @@ class AppLauncher(val context: Context) {
         } catch (e: Exception) {
             // Ignore cleanup errors
         }
+    }
+
+    /** Packages that handle uninstall and install requests on this device, plus known names. */
+    override fun installerPackages(): Set<String> {
+        val result = IntentPolicy.FALLBACK_INSTALLERS.toMutableSet()
+        try {
+            val pm = context.packageManager
+            val probes = listOf(
+                Intent(Intent.ACTION_DELETE, "package:com.example".toUri()),
+                Intent(Intent.ACTION_VIEW).setDataAndType(
+                    "content://com.example/test.apk".toUri(),
+                    "application/vnd.android.package-archive"
+                ),
+            )
+            for (probe in probes) {
+                pm.queryIntentActivities(probe, 0).forEach { result.add(it.activityInfo.packageName) }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("AppLauncher", "Could not resolve installer packages (${e.javaClass.simpleName})")
+        }
+        return result
     }
 }
