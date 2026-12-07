@@ -3,6 +3,18 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// AGP's test-platform tooling (_internal-unified-test-platform-*) resolves Bouncy Castle 1.79 here.
+// Keep in step with the buildscript pin in the root build.gradle.kts. Bouncy Castle is not on the
+// app's runtime classpath, so this only touches AGP tooling configurations.
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.bouncycastle" && requested.name.endsWith("-jdk18on")) {
+            useVersion("1.87")
+            because("1.79 from AGP 9.0.1 is affected by advisories fixed in 1.85")
+        }
+    }
+}
+
 android {
     namespace = "com.tpn.displaylauncher"
     compileSdk = 36
