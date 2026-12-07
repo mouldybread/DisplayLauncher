@@ -6,19 +6,33 @@ A headless Android launcher designed for digital signage, kiosks, and remote dis
 
 - REST API endpoints for programmatic application launching and intent execution.
 - Embedded web interface for device management.
-- Remote APK upload, installation, and package removal.
+- Remote APK upload, installation, and package removal (opt-in, off by default).
+- Six-digit access code for the web interface and API.
 - Intent parameter passing (actions, data URIs, and extra key-value pairs).
 
 
-> [!CAUTION]
-> This application has **NO built-in authentication or encryption**. The web server runs on port 9091 with **unrestricted access** to network clients.
->
-> ❌ **DO NOT** expose this app directly to the internet  
-> ❌ **DO NOT** port forward port 9091  
-> ❌ **DO NOT** deploy on untrusted networks  
-> ❌ **DO NOT** assume any built-in security controls exist
+## Security
 
+The web interface and every API endpoint except `GET /api/health` need the device's six-digit access code. Open the settings overlay on the device (see [UI Access](#ui-access)) to see it.
 
+- Browsers log in once with the code and get a session cookie that lasts a year.
+- Scripts and Home Assistant send the code in an `X-Access-Code` header on every request.
+- Five wrong codes from one address lock that address out for a minute, doubling up to an hour. Twenty wrong codes in ten minutes lock everyone out for the rest of that window.
+- **New code** in the settings overlay replaces the code and logs out every browser.
+- Remote APK install and uninstall are off until you turn on **Remote install** in the settings overlay.
+- **Web server** in the settings overlay turns remote control off entirely.
+
+> [!WARNING]
+> The server uses plain HTTP. Anyone who can watch traffic on your network can read the code and session cookies. Use it only on a network you trust, and do not expose port 9091 to the internet or port-forward it. See [SECURITY.md](./SECURITY.md).
+
+### Upgrading from 0.3.x
+
+Earlier versions had no authentication. After upgrading, the web server is still on, but every client needs the code:
+
+1. Open the settings overlay on the device and note the code.
+2. Browsers: reload the page and log in with the code.
+3. Home Assistant and scripts: add `X-Access-Code: <code>` to every request ([HomeAssistant.md](./HomeAssistant.md), [API.md](./API.md)). Use the device's IP address, not a hostname: requests that name the device by hostname are refused.
+4. If you upload or uninstall apps remotely, turn on **Remote install** on the device.
 
 ## Installation
 
@@ -42,23 +56,32 @@ To open the settings interface on a headless display:
 
 1. Return to the home screen (renders a black background).
 2. Press **D-Pad DOWN** 3 times quickly (or tap the center of the display 3 times within 1 second).
-3. Select **"Hide UI"** to return to headless mode.
+3. The overlay shows the web address and the access code, with these buttons:
+   - **New code**: press twice to replace the code. Every browser is logged out and every script needs the new code.
+   - **Web server: On/Off**: turns the web server and API on or off.
+   - **Remote install: On/Off**: allows APK upload and uninstall from the web interface and API. Off by default.
+4. Select **"Hide UI"** to return to headless mode.
 
 
 ### Web Interface
 
-Access the control panel from any HTTP client on the local network:
+Access the control panel from a browser on the local network and log in with the access code:
 
 ```text
 http://[device-ip-address]:9091
 ```
 
+Use the device's IP address. Requests that name the device by hostname are refused, which protects against DNS rebinding.
+
 ### REST API Reference
+
+Every request below needs the `X-Access-Code` header (or a browser session). See [API.md](./API.md) for status codes and limits.
 
 #### Get Installed Applications
 
 ```http
 GET http://[device-ip]:9091/api/apps
+X-Access-Code: 123456
 ```
 
 **Response:**
@@ -76,6 +99,7 @@ GET http://[device-ip]:9091/api/apps
 ```http
 POST http://[device-ip]:9091/api/launch
 Content-Type: application/json
+X-Access-Code: 123456
 
 {
   "packageName": "com.android.chrome"
@@ -87,6 +111,7 @@ Content-Type: application/json
 ```http
 POST http://[device-ip]:9091/api/launch-intent
 Content-Type: application/json
+X-Access-Code: 123456
 
 {
   "packageName": "com.tpn.streamviewer",
@@ -104,11 +129,16 @@ Content-Type: application/json
 | `data` | String | Intent data URI string. |
 | `extra_string` | String | Comma-separated key-value pairs for intent extras (`key:value`). |
 
+While **Remote install** is off, install and uninstall intents and intents aimed at the package installer are refused with `403`.
+
 #### Uninstall Application
+
+Needs **Remote install** turned on in the settings overlay.
 
 ```http
 POST http://[device-ip]:9091/api/uninstall
 Content-Type: application/json
+X-Access-Code: 123456
 
 {
   "packageName": "com.example.app"
@@ -117,9 +147,12 @@ Content-Type: application/json
 
 #### Upload and Install APK
 
+Needs **Remote install** turned on in the settings overlay. The APK may be up to 200 MiB, and one upload runs at a time.
+
 ```http
 POST http://[device-ip]:9091/api/upload-apk
 Content-Type: multipart/form-data
+X-Access-Code: 123456
 ```
 
 
@@ -130,7 +163,7 @@ Content-Type: multipart/form-data
 ## Limitations
 
 - **Default Home Requirement**: Must be registered as the default home launcher to ensure proper foreground task switching.
-- **Local Network Scope**: Restricted to local network interfaces; lacks TLS/HTTPS support.
+- **Local Network Scope**: Restricted to local network interfaces; plain HTTP only, with no TLS/HTTPS support.
 - **User Prompts**: Package installation and removal actions require manual confirmation via system dialogs on the physical display.
 
 
@@ -151,10 +184,10 @@ Content-Type: multipart/form-data
 
 ```bash
 # Launch Chrome
-curl -X POST [http://192.168.1.100:9091/api/launch](http://192.168.1.100:9091/api/launch) -H "Content-Type: application/json" -d '{"packageName":"com.android.chrome"}'
+curl -X POST http://192.168.1.100:9091/api/launch -H 'X-Access-Code: 123456' -H "Content-Type: application/json" -d '{"packageName":"com.android.chrome"}'
 
 # Launch Intent with Extras
-curl -X POST [http://192.168.1.100:9091/api/launch-intent](http://192.168.1.100:9091/api/launch-intent) -H "Content-Type: application/json" -d '{"packageName":"com.tpn.streamviewer","action":"android.intent.action.MAIN","extra_string":"camera_name:FRONTDOOR"}'
+curl -X POST http://192.168.1.100:9091/api/launch-intent -H 'X-Access-Code: 123456' -H "Content-Type: application/json" -d '{"packageName":"com.tpn.streamviewer","action":"android.intent.action.MAIN","extra_string":"camera_name:FRONTDOOR"}'
 ```
 
 ### Python
@@ -162,7 +195,9 @@ curl -X POST [http://192.168.1.100:9091/api/launch-intent](http://192.168.1.100:
 ```python
 import requests
 
-requests.post('[http://192.168.1.100:9091/api/launch](http://192.168.1.100:9091/api/launch)', json={'packageName': 'com.android.chrome'})
+requests.post('http://192.168.1.100:9091/api/launch',
+              headers={'X-Access-Code': '123456'},
+              json={'packageName': 'com.android.chrome'})
 ```
 
 ---
@@ -171,3 +206,4 @@ requests.post('[http://192.168.1.100:9091/api/launch](http://192.168.1.100:9091/
 
 - **[API Reference](./API.md)** - Detailed REST API endpoint specification.
 - **[Home Assistant Integration Guide](./HomeAssistant.md)** - Integration examples for automation platforms.
+- **[Security Policy](./SECURITY.md)** - Security model and how to report a vulnerability.

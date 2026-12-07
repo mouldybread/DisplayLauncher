@@ -42,6 +42,11 @@ android {
         compose = true
     }
 
+    testOptions {
+        // android.util.Log and similar stubs return defaults in JVM unit tests.
+        unitTests.isReturnDefaultValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -68,6 +73,8 @@ dependencies {
 
     implementation(libs.nanohttpd)
     implementation(libs.gson)
+
+    testImplementation(libs.junit)
 
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
