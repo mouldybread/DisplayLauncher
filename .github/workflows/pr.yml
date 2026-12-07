@@ -67,6 +67,66 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  smoke:
+    name: Android TV smoke test
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Build debug APK
+        run: bash ./gradlew --stacktrace :app:assembleDebug
+
+      # The emulator needs KVM; GitHub-hosted Linux runners expose it once the device is
+      # world-accessible.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Informational: shows which Android TV images the SDK offers, so a wrong api-level, target
+      # or arch below is easy to spot in the first run.
+      - name: List Android TV system images
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -i 'android-tv' | grep 'android-34' || true
+
+      # Pinned to a release commit. The image is api 34, android-tv; arch x86 is used because the
+      # TV images may not exist for x86_64 (design doc, open decision 3). One boot retry only:
+      # the script's own failures are never retried.
+      - name: Run smoke test on an Android TV emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          disable-animations: true
+          emulator-boot-timeout: 900
+          script: bash scripts/ci/smoke-test.sh
+
+      - name: Upload smoke test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smoke-test-results
+          path: smoke-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
   codeql:
     name: CodeQL (java-kotlin)
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -148,7 +208,7 @@ jobs:
   gate:
     name: PR gate
     if: always()
-    needs: [build, codeql, dependency-submission, dependency-review]
+    needs: [build, smoke, codeql, dependency-submission, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -158,13 +218,14 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BUILD: ${{ needs.build.result }}
+          SMOKE: ${{ needs.smoke.result }}
           CODEQL: ${{ needs.codeql.result }}
           SUBMISSION: ${{ needs.dependency-submission.result }}
           REVIEW: ${{ needs.dependency-review.result }}
         run: |
-          echo "build=$BUILD codeql=$CODEQL dependency-submission=$SUBMISSION dependency-review=$REVIEW"
+          echo "build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION dependency-review=$REVIEW"
           fail=0
-          for result in "$BUILD" "$CODEQL" "$SUBMISSION"; do
+          for result in "$BUILD" "$SMOKE" "$CODEQL" "$SUBMISSION"; do
             [ "$result" = "success" ] || fail=1
           done
           if [ "$EVENT" = "pull_request" ]; then

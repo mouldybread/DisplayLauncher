@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Smoke test for the access control from #3, run against the debug APK on an Android TV
+# emulator by the "smoke" job in .github/workflows/pr.yml. See
+# docs/design/release-and-smoke-tests.md for the request matrix and its limits.
+#
+# Requests reach the app through `adb forward`, so they arrive from loopback and carry
+# `Host: 127.0.0.1:9091`. The access code is read from the app's private preferences with
+# `run-as`, which works because this is a debug build. The code is never printed.
+#
+# Order matters: the lockout checks run last because they lock 127.0.0.1 for 60 seconds, and
+# the global limit (20 wrong codes in 10 minutes) must stay out of reach (this script sends 5).
+
+set -u
+
+PKG=com.tpn.displaylauncher
+BASE=http://127.0.0.1:9091
+OUT=${SMOKE_OUT:-smoke-artifacts}
+APK=${APK:-app/build/outputs/apk/debug/app-debug.apk}
+STATUS=000
+failures=0
+
+mkdir -p "$OUT"
+: > "$OUT/results.log"
+
+log() { printf '%s\n' "$*" | tee -a "$OUT/results.log"; }
+pass() { log "PASS  $1"; }
+fail() { log "FAIL  $1"; failures=$((failures + 1)); }
+
+collect() {
+  adb logcat -d > "$OUT/logcat.txt" 2>&1 || true
+  adb exec-out screencap -p > "$OUT/screen.png" 2>/dev/null || true
+}
+trap collect EXIT
+
+# http METHOD PATH [curl args...]: sets STATUS, and leaves the body and headers in $OUT.
+http() {
+  local method=$1 path=$2
+  shift 2
+  STATUS=$(curl -sS -o "$OUT/body.txt" -D "$OUT/headers.txt" -w '%{http_code}' --max-time 15 \
+    -X "$method" "$@" "$BASE$path" 2>>"$OUT/curl-errors.log") || STATUS=000
+}
+
+# expect LABEL EXPECTED_STATUS
+expect() {
+  if [ "$STATUS" = "$2" ]; then pass "$1 (HTTP $STATUS)"; else fail "$1: expected HTTP $2, got $STATUS"; fi
+}
+
+# check LABEL COMMAND...: passes when the command succeeds.
+check() {
+  local label=$1
+  shift
+  if "$@"; then pass "$label"; else fail "$label"; fi
+}
+
+read_code() {
+  adb shell run-as "$PKG" cat shared_prefs/remote_access.xml 2>/dev/null | tr -d '\r' \
+    | sed -n 's/.*name="access_code">\([0-9]\{6\}\)<.*/\1/p' | head -n 1
+}
+
+# ---- Setup ----------------------------------------------------------------------------------
+
+if [ ! -f "$APK" ]; then
+  echo "APK not found: $APK" >&2
+  exit 2
+fi
+
+adb wait-for-device
+adb install -r -g "$APK" || { echo "APK install failed" >&2; exit 2; }
+adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/am-start.txt" 2>&1 || true
+adb forward tcp:9091 tcp:9091
+
+up=0
+for i in $(seq 1 45); do
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$BASE/api/health" 2>/dev/null)" = "200" ]; then
+    up=1
+    break
+  fi
+  if [ $((i % 5)) -eq 0 ]; then
+    adb shell am start -n "$PKG/.MainActivity" > /dev/null 2>&1 || true
+  fi
+  sleep 4
+done
+if [ "$up" -ne 1 ]; then
+  log "FAIL  server did not answer /api/health within 180 s"
+  exit 1
+fi
+
+CODE=
+for i in $(seq 1 15); do
+  CODE=$(read_code)
+  [ -n "$CODE" ] && break
+  sleep 2
+done
+if [ -z "$CODE" ]; then
+  log "FAIL  could not read the access code with run-as (is this a debug build?)"
+  exit 1
+fi
+
+WRONG=000000
+[ "$CODE" = "$WRONG" ] && WRONG=000001
+
+# ---- Public route ---------------------------------------------------------------------------
+
+http GET /api/health
+expect "health is public" 200
+
+# ---- Home Assistant path: X-Access-Code header ----------------------------------------------
+
+http GET /api/apps
+expect "apps without a code is refused" 401
+
+http GET /api/apps -H "X-Access-Code: $CODE"
+expect "apps with the code (Home Assistant path)" 200
+check "apps returns a JSON array" jq -e 'type == "array"' "$OUT/body.txt" > /dev/null
+
+http POST /api/launch -H "X-Access-Code: $CODE" -H 'Content-Type: application/json' \
+  -d "{\"packageName\":\"$PKG\"}"
+expect "launch with the code (documented request shape)" 200
+check "launch response has a success field" jq -e 'has("success")' "$OUT/body.txt" > /dev/null
+
+http GET /api/settings -H "X-Access-Code: $CODE"
+expect "settings with the code" 200
+check "remote install/uninstall is off by default" jq -e '.remotePackageOps == false' "$OUT/body.txt" > /dev/null
+
+# ---- Browser path: login and session cookie -------------------------------------------------
+
+http POST /api/login -H 'Content-Type: application/json' -d "{\"code\":\"$CODE\"}"
+expect "login with the code" 200
+TOKEN=$(sed -n 's/^[Ss]et-[Cc]ookie: dl_session=\([^;]*\).*/\1/p' "$OUT/headers.txt" | tr -d '\r' | head -n 1)
+check "login sets dl_session" test -n "$TOKEN"
+check "cookie is HttpOnly" grep -qi '^set-cookie: dl_session=.*; HttpOnly' "$OUT/headers.txt"
+check "cookie is SameSite=Strict" grep -qi '^set-cookie: dl_session=.*; SameSite=Strict' "$OUT/headers.txt"
+
+http GET /api/apps -H "Cookie: dl_session=$TOKEN"
+expect "apps with the session cookie only" 200
+
+http POST /api/logout -H "Cookie: dl_session=$TOKEN"
+expect "logout" 200
+http GET /api/apps -H "Cookie: dl_session=$TOKEN"
+expect "apps with the revoked cookie" 401
+
+# ---- Request guard --------------------------------------------------------------------------
+
+http GET /api/apps -H 'X-Forwarded-For: 10.9.8.7'
+expect "X-Forwarded-For does not grant access" 401
+
+http POST /api/launch -H "X-Access-Code: $CODE" -H 'Content-Type: application/json' \
+  -H 'Origin: http://evil.example' -d "{\"packageName\":\"$PKG\"}"
+expect "foreign Origin is refused" 403
+
+http GET /api/apps -H "X-Access-Code: $CODE" -H 'Host: evil.example:9091'
+expect "unknown Host is refused" 403
+
+http PUT /api/launch -H "X-Access-Code: $CODE"
+expect "PUT is refused" 405
+
+BIG=$(python3 - <<'PY'
+import socket
+request = (
+    b"POST /api/launch HTTP/1.1\r\n"
+    b"Host: 127.0.0.1:9091\r\n"
+    b"Content-Type: application/json\r\n"
+    b"Content-Length: 20000\r\n"
+    b"Connection: close\r\n\r\n"
+)
+sock = socket.create_connection(("127.0.0.1", 9091), timeout=10)
+sock.sendall(request)
+data = b""
+try:
+    while True:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+except socket.timeout:
+    pass
+print(data.split(b"\r\n", 1)[0].decode("latin-1"))
+PY
+)
+case "$BIG" in
+  *" 413 "*) pass "declared body over 16 KiB is refused before it is read ($BIG)" ;;
+  *) fail "declared body over 16 KiB: expected 413, got '$BIG'" ;;
+esac
+
+# ---- Package operations stay off by default -------------------------------------------------
+
+http POST /api/launch-intent -H "X-Access-Code: $CODE" -H 'Content-Type: application/json' \
+  -d '{"packageName":"com.android.settings","action":"android.intent.action.DELETE","data":"package:com.example.app"}'
+expect "launch-intent refuses an uninstall intent" 403
+
+http POST /api/uninstall -H "X-Access-Code: $CODE" -H 'Content-Type: application/json' \
+  -d '{"packageName":"com.example.app"}'
+expect "uninstall is refused while remote install is off" 403
+
+printf 'not an apk' > "$OUT/not-an-apk.bin"
+http POST /api/upload-apk -H "X-Access-Code: $CODE" -F "file=@$OUT/not-an-apk.bin"
+expect "upload is refused while remote install is off" 403
+rm -f "$OUT/not-an-apk.bin"
+
+# ---- Lockout (last: it locks 127.0.0.1 for 60 s) --------------------------------------------
+
+for i in 1 2 3 4 5; do
+  http GET /api/apps -H "X-Access-Code: $WRONG"
+  expect "wrong code attempt $i" 401
+done
+http GET /api/apps -H "X-Access-Code: $CODE"
+expect "right code while locked out" 429
+check "lockout response has Retry-After" grep -qi '^retry-after: [0-9]\+' "$OUT/headers.txt"
+
+# ---- Result ---------------------------------------------------------------------------------
+
+log ""
+if [ "$failures" -ne 0 ]; then
+  log "$failures check(s) failed"
+  exit 1
+fi
+log "All smoke checks passed"
