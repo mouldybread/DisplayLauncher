@@ -47,6 +47,10 @@ jobs:
       - name: Build debug APK, lint and run unit tests
         run: bash ./gradlew --stacktrace :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 
+      # versionName and versionCode rules from app/build.gradle.kts, run through Gradle.
+      - name: Test version rules
+        run: bash scripts/ci/test-version-rules.sh
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -64,6 +68,66 @@ jobs:
         with:
           name: lint-report
           path: app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 14
+
+  smoke:
+    name: Android TV smoke test
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Build debug APK
+        run: bash ./gradlew --stacktrace :app:assembleDebug
+
+      # The emulator needs KVM; GitHub-hosted Linux runners expose it once the device is
+      # world-accessible.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Informational: shows which Android TV images the SDK offers, so a wrong api-level, target
+      # or arch below is easy to spot.
+      - name: List Android TV system images
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -i 'android-tv' | grep 'android-34' || true
+
+      # Pinned to a release commit. api 34, android-tv, arch x86: it booted on the hosted runner
+      # in every gate run so far (x86_64 was not tried). There is no boot retry; add one only if
+      # boots turn flaky. The script's own failures are never retried.
+      - name: Run smoke test on an Android TV emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          disable-animations: true
+          emulator-boot-timeout: 900
+          script: bash scripts/ci/smoke-test.sh
+
+      - name: Upload smoke test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smoke-test-results
+          path: smoke-artifacts/
           if-no-files-found: warn
           retention-days: 14
 
@@ -148,30 +212,53 @@ jobs:
   gate:
     name: PR gate
     if: always()
-    needs: [build, codeql, dependency-submission, dependency-review]
+    needs: [build, smoke, codeql, dependency-submission, dependency-review]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Fails unless every mandatory job succeeded; skipped counts as failed. Dependency review
-      # only runs on pull requests, so on pushes to master it may be skipped.
+      # Passes only when every mandatory job succeeded. A skipped job counts as a failure; the
+      # message names the failed and skipped jobs and mentions drafts only when the PR is one.
+      # Dependency review only runs on pull requests, so it is ignored on pushes to master.
       - name: Check required jobs
         env:
           EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           BUILD: ${{ needs.build.result }}
+          SMOKE: ${{ needs.smoke.result }}
           CODEQL: ${{ needs.codeql.result }}
           SUBMISSION: ${{ needs.dependency-submission.result }}
           REVIEW: ${{ needs.dependency-review.result }}
         run: |
-          echo "build=$BUILD codeql=$CODEQL dependency-submission=$SUBMISSION dependency-review=$REVIEW"
-          fail=0
-          for result in "$BUILD" "$CODEQL" "$SUBMISSION"; do
-            [ "$result" = "success" ] || fail=1
-          done
+          results="build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION"
           if [ "$EVENT" = "pull_request" ]; then
-            [ "$REVIEW" = "success" ] || fail=1
+            results="$results dependency-review=$REVIEW"
           fi
-          if [ "$fail" -ne 0 ]; then
-            echo "::error::A mandatory job did not succeed. Draft PRs always fail this check; mark the PR ready to run the checks."
-            exit 1
+          echo "$results"
+
+          failed=""
+          skipped=""
+          for entry in $results; do
+            name="${entry%%=*}"
+            result="${entry#*=}"
+            case "$result" in
+              success) ;;
+              skipped) skipped="$skipped $name" ;;
+              *) failed="$failed $name($result)" ;;
+            esac
+          done
+
+          if [ -z "$failed" ] && [ -z "$skipped" ]; then
+            echo "All mandatory jobs succeeded."
+            exit 0
           fi
-          echo "All mandatory jobs succeeded."
+          if [ -n "$failed" ]; then
+            echo "::error::Mandatory jobs failed or were cancelled:$failed"
+          fi
+          if [ -n "$skipped" ]; then
+            if [ "$DRAFT" = "true" ]; then
+              echo "::error::Jobs skipped because this PR is a draft:$skipped. Mark the PR ready for review to run the checks."
+            else
+              echo "::error::Jobs skipped:$skipped. A job they depend on did not succeed."
+            fi
+          fi
+          exit 1

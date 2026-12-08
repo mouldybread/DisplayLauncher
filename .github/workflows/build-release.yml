@@ -1,82 +1,183 @@
 name: Build and Release APK
 
+# One release path, ported from mouldybread/adb-auto-enable. A pushed tag vMAJOR.MINOR[.PATCH] builds,
+# verifies and signs the APK, then creates a DRAFT release. A manual dispatch builds and verifies only.
+# Nothing is published until the draft is reviewed and published from the Releases page.
+# JDK, Gradle setup and Gradle calls match the jobs in pr.yml.
+
 on:
   push:
     tags:
-      - 'v*' # Trigger on version tags
-  release:
-    types: [created]
-  workflow_dispatch: # Allow manual triggering
+      - 'v[0-9]+.[0-9]+*'
+  workflow_dispatch: # build-only unless dispatched on a tag ref
 
-env:
-  main_project_module: app
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
+    name: Build, sign and draft release
     runs-on: ubuntu-latest
-
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the draft release
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # needed for git describe, tag listing and ancestry checks
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
-          cache: 'gradle'
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Extract Version Info
+      - name: Resolve version
         id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ $GITHUB_REF == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/v}"
-          elif [[ $GITHUB_REF == refs/tags/* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/}"
+          set -euo pipefail
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            if [[ ! "$REF_NAME" =~ ^v([0-9]+)[.]([0-9]+)([.]([0-9]+))?$ ]]; then
+              echo "::error::Tag '$REF_NAME' must look like vMAJOR.MINOR[.PATCH] (no suffixes)"
+              exit 1
+            fi
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            PATCH="${BASH_REMATCH[4]:-0}"
+            if (( 10#$MINOR > 99 || 10#$PATCH > 99 )); then
+              echo "::error::minor and patch must be <= 99 (versionCode = major*1000000 + minor*10000 + patch*100 + build)"
+              exit 1
+            fi
+            NAME="${REF_NAME#v}"
+            HIGHEST="$(git tag --list 'v[0-9]*' | sed 's/^v//' | sort -V | tail -1)"
+            TOP="$(printf '%s\n%s\n' "$HIGHEST" "$NAME" | sort -V | tail -1)"
+            if [[ "$TOP" != "$NAME" ]]; then
+              echo "::error::A higher tag ($HIGHEST) already exists; refusing to build $NAME"
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+              echo "::error::Tagged commit is not an ancestor of origin/master"
+              exit 1
+            fi
+            echo "VERSION_NAME=$NAME" >> "$GITHUB_OUTPUT"
+            echo "EXPECTED_VERSION_CODE=$(( 10#$MAJOR * 1000000 + 10#$MINOR * 10000 + 10#$PATCH * 100 ))" >> "$GITHUB_OUTPUT"
+            echo "PUBLISH=true" >> "$GITHUB_OUTPUT"
           else
-            VERSION="1.0.${GITHUB_RUN_NUMBER}"
+            NAME="$(git describe --tags --match 'v[0-9]*' 2>/dev/null || echo 0.0.0-dev)"
+            echo "VERSION_NAME=${NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "EXPECTED_VERSION_CODE=" >> "$GITHUB_OUTPUT"
+            echo "PUBLISH=false" >> "$GITHUB_OUTPUT"
           fi
-          
-          echo "VERSION_NAME=${VERSION}" >> $GITHUB_OUTPUT
-          echo "VERSION_CODE=${GITHUB_RUN_NUMBER}" >> $GITHUB_OUTPUT
 
-      - name: Decode Keystore
-        run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > keystore.jks
+      # gradlew is committed without the executable bit, so it runs through bash, as in pr.yml.
+      - name: Run unit tests
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest
 
-      - name: Build Release APK
-        run: >-
-          ./gradlew assembleRelease 
-          -PCI_VERSION_CODE=${{ steps.version.outputs.VERSION_CODE }} 
-          -PCI_VERSION_NAME=${{ steps.version.outputs.VERSION_NAME }}
+      - name: Decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore.jks
+
+      - name: Build release APK
         env:
           KEYSTORE_FILE: ../keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+        run: bash ./gradlew --stacktrace assembleRelease -PCI_VERSION_NAME="$VERSION_NAME"
 
-      - name: Prepare Named APK
+      - name: Verify signature and version
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+          EXPECTED_VERSION_CODE: ${{ steps.version.outputs.EXPECTED_VERSION_CODE }}
+          EXPECTED_CERT_SHA256: ${{ vars.EXPECTED_CERT_SHA256 }} # lowercase hex, colons tolerated; required
         run: |
-          mkdir -p release_apk
-          cp app/build/outputs/apk/release/*.apk release_apk/DisplayLauncher-v${{ steps.version.outputs.VERSION_NAME }}.apk
+          set -euo pipefail
+          if [[ -z "${EXPECTED_CERT_SHA256:-}" ]]; then
+            echo "::error::Repository variable EXPECTED_CERT_SHA256 is not set. Set it to the release signing certificate SHA-256 (hex)."
+            exit 1
+          fi
+          EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ': \n' | tr 'A-F' 'a-f')"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          if (( ${#apks[@]} != 1 )); then
+            echo "::error::Expected exactly one release APK, found ${#apks[@]}"
+            exit 1
+          fi
+          APK="${apks[0]}"
+          FP="$("$BT/apksigner" verify --print-certs "$APK" | awk '/certificate SHA-256 digest/{print $NF; exit}' | tr 'A-F' 'a-f')"
+          echo "Signing certificate SHA-256: $FP"
+          if [[ "$FP" != "$EXPECTED" ]]; then
+            echo "::error::Signing certificate ($FP) does not match EXPECTED_CERT_SHA256"
+            exit 1
+          fi
+          BADGING="$("$BT/aapt2" dump badging "$APK" | grep '^package:')"
+          echo "$BADGING"
+          if [[ "$BADGING" != *"versionName='$VERSION_NAME'"* ]]; then
+            echo "::error::APK versionName does not match $VERSION_NAME"
+            exit 1
+          fi
+          if [[ -n "$EXPECTED_VERSION_CODE" && "$BADGING" != *"versionCode='$EXPECTED_VERSION_CODE'"* ]]; then
+            echo "::error::APK versionCode does not match the expected $EXPECTED_VERSION_CODE"
+            exit 1
+          fi
 
-      - name: Upload Release APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Rename APK file
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/release/*.apk)
+          mv "${apks[0]}" "app/build/outputs/apk/release/DisplayLauncher-v${VERSION_NAME}.apk"
+
+      - name: Generate SHA-256 checksum
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
+        run: |
+          set -euo pipefail
+          cd app/build/outputs/apk/release
+          sha256sum "DisplayLauncher-v${VERSION_NAME}.apk" > "DisplayLauncher-v${VERSION_NAME}.apk.sha256"
+          cat "DisplayLauncher-v${VERSION_NAME}.apk.sha256"
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: DisplayLauncher-v${{ steps.version.outputs.VERSION_NAME }}
-          path: release_apk/DisplayLauncher-v${{ steps.version.outputs.VERSION_NAME }}.apk
+          path: app/build/outputs/apk/release/DisplayLauncher-v*
+          if-no-files-found: error
 
-      - name: Create Release and Upload APK
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v1
+      # Draft only: review the notes, then publish from the Releases page and choose
+      # prerelease or latest there.
+      - name: Create draft release and upload assets
+        if: steps.version.outputs.PUBLISH == 'true'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
-          files: release_apk/DisplayLauncher-v${{ steps.version.outputs.VERSION_NAME }}.apk
+          files: app/build/outputs/apk/release/DisplayLauncher-v*
           generate_release_notes: true
+          draft: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f keystore.jks

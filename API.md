@@ -619,7 +619,7 @@ openAsBlob('app.apk').then(blob => {
 
 ```yaml
 # Launch camera app with specific camera
-action: rest_command.launch_app_with_intent
+action: rest_command.display_launcher_launch_intent
 data:
   device_ip: "192.168.1.100"
   package_name: "com.tpn.streamviewer"
