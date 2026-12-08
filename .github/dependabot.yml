@@ -29,6 +29,11 @@ updates:
       - dependency-name: "org.jetbrains.kotlin*"
         update-types:
           - "version-update:semver-major"
+      # CodeQL supports Kotlin below 2.4.30 only, so a newer Kotlin fails the
+      # required CodeQL check. Remove this when CodeQL supports newer Kotlin.
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions:
+          - ">=2.4.30"
       - dependency-name: "com.android.*"
         update-types:
           - "version-update:semver-major"
