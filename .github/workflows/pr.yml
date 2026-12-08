@@ -119,6 +119,8 @@ jobs:
       # Pinned to a release commit. android-tv, arch x86: API 34 booted on the hosted runner in
       # every gate run before #7 (x86_64 was not tried). The API 29 leg is new in #7. There is no
       # boot retry; add one only if boots turn flaky. The script's own failures are never retried.
+      # The runner runs each line of `script` on its own and stops at the first one that fails.
+      # The overlay test (#22) runs second, after the HTTP checks.
       - name: Run smoke test on an Android TV emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -128,7 +130,9 @@ jobs:
           profile: tv_1080p
           disable-animations: true
           emulator-boot-timeout: 900
-          script: bash scripts/ci/smoke-test.sh
+          script: |
+            bash scripts/ci/smoke-test.sh
+            bash scripts/ci/overlay-test.sh
 
       - name: Upload smoke test results
         if: always()
