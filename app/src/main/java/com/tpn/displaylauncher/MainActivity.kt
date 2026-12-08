@@ -2,7 +2,6 @@ package com.tpn.displaylauncher
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
@@ -78,11 +77,7 @@ class MainActivity : ComponentActivity() {
         settings = RemoteSettings.get(this)
 
         launcherService = Intent(this, LauncherService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(launcherService)
-        } else {
-            startService(launcherService)
-        }
+        startForegroundService(launcherService)
 
         setContent {
             LauncherUI()
@@ -92,7 +87,7 @@ class MainActivity : ComponentActivity() {
     /** Asks the service to apply the web server setting now. */
     private fun applyServiceSettings() {
         val intent = Intent(this, LauncherService::class.java).setAction(LauncherService.ACTION_APPLY_SETTINGS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        startForegroundService(intent)
     }
 
     private fun openHomeSettings() {

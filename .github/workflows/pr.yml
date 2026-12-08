@@ -72,10 +72,16 @@ jobs:
           retention-days: 14
 
   smoke:
-    name: Android TV smoke test
+    name: Android TV smoke test (API ${{ matrix.api-level }})
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # API 29 is the minSdk (#7) and API 34 is the newest image tested. A matrix result is the
+    # aggregate of its legs, so PR gate still reads one result for `smoke`.
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [29, 34]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -105,16 +111,18 @@ jobs:
       # Informational: shows which Android TV images the SDK offers, so a wrong api-level, target
       # or arch below is easy to spot.
       - name: List Android TV system images
+        env:
+          API_LEVEL: ${{ matrix.api-level }}
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -i 'android-tv' | grep 'android-34' || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -i 'android-tv' | grep "android-$API_LEVEL" || true
 
-      # Pinned to a release commit. api 34, android-tv, arch x86: it booted on the hosted runner
-      # in every gate run so far (x86_64 was not tried). There is no boot retry; add one only if
-      # boots turn flaky. The script's own failures are never retried.
+      # Pinned to a release commit. android-tv, arch x86: API 34 booted on the hosted runner in
+      # every gate run before #7 (x86_64 was not tried). The API 29 leg is new in #7. There is no
+      # boot retry; add one only if boots turn flaky. The script's own failures are never retried.
       - name: Run smoke test on an Android TV emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ matrix.api-level }}
           target: android-tv
           arch: x86
           profile: tv_1080p
@@ -126,7 +134,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: smoke-test-results
+          name: smoke-test-results-api${{ matrix.api-level }}
           path: smoke-artifacts/
           if-no-files-found: warn
           retention-days: 14
