@@ -1,6 +1,6 @@
 # Release workflow and CI smoke tests (issue #5)
 
-Status: all six checkpoints of #5 (P1 in #2) are implemented and the PR gate passed with all of them in place. The release workflow itself only runs on a tag or a manual dispatch. A manual dispatch passed with the real certificate variable, and the fingerprint matched the published v0.3.3 APK. The tag path first runs after merge.
+Status: all six checkpoints of #5 (P1 in #2) are implemented and the PR gate passed with all of them in place. The release workflow itself only runs on a tag or a manual dispatch. A manual dispatch passed with the real certificate variable, and the fingerprint matched the published v0.3.3 APK. The tag path first runs after merge. The release workflow was later split into three jobs to attest the APK (#9, P3); see `attest-release.md`. This document describes the workflow as built in #5.
 
 ## Goals
 
@@ -100,6 +100,8 @@ For a tag build the job requires the strict form `vMAJOR.MINOR[.PATCH]`, a minor
 
 ### Job and permissions
 
+Superseded in #9: the workflow is now three jobs, `build`, `attest` and `publish`, each with its own permissions. See `attest-release.md`. The rest of this section describes the single job built in #5.
+
 One job, `build`, with `contents: write` to create the draft release, and top-level `permissions: contents: read`. It uses the signing secrets in the same job. Actions are pinned by commit SHA, and the JDK, Gradle setup and `bash ./gradlew` calls match `pr.yml`. The job runs the unit tests, decodes the keystore, builds the release APK, verifies it, renames it, writes a SHA-256 checksum, uploads the artifact, and for tag builds creates the draft release with `softprops/action-gh-release` pinned to a commit. The keystore file is removed in a final `if: always()` step.
 
 ### Version rules
@@ -114,11 +116,11 @@ The job compares the SHA-256 of the APK's signing certificate with the repositor
 
 ### Differences from the first plan
 
-- One job instead of separate `verify`, `build` and `publish` jobs. The signing secrets and `contents: write` share a job, and there is no protected `release` environment.
+- One job instead of separate `verify`, `build` and `publish` jobs. The signing secrets and `contents: write` share a job, and there is no protected `release` environment. (Split into three jobs in #9.)
 - The smoke test does not run again on the tag commit. The tag must be on `master`, and the push to `master` runs the PR checks.
 - Manual dispatch is kept, as a build-only dry run that also uses the signing secrets.
 - The release is a draft, not published by the workflow.
-- No build provenance attestation (P3).
+- No build provenance attestation in #5. It was added in #9 (P3).
 
 ### Not in this PR
 
