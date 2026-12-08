@@ -16,6 +16,7 @@ plugins {
 // Releases before this scheme used GITHUB_RUN_NUMBER as the code, which is far below the codes
 // this scheme gives (0.3.4 is 30400), so existing installs update normally.
 // Tag builds can never carry a suffix: build-release.yml rejects suffixed tags.
+// scripts/ci/test-version-rules.sh tests these rules through the printVersion task below.
 val semverRegex = Regex("^v?([0-9]+)[.]([0-9]+)(?:[.]([0-9]+))?")
 val strictVersionRegex = Regex("^[0-9]+[.][0-9]+([.][0-9]+)?(-[0-9A-Za-z.-]+)?$")
 val describeBuildRegex = Regex("^[0-9]+[.][0-9]+(?:[.][0-9]+)?-([0-9]+)-g[0-9a-f]+$")
@@ -51,6 +52,18 @@ val resolvedVersionCode: Int = run {
     val build = describeBuildRegex.find(resolvedVersionName)
         ?.groupValues?.get(1)?.toIntOrNull()?.coerceAtMost(99) ?: 0
     (major * 1000000 + minor * 10000 + patch * 100 + build).coerceAtLeast(1)
+}
+
+// Prints the resolved version for scripts/ci/test-version-rules.sh.
+tasks.register("printVersion") {
+    group = "help"
+    description = "Prints the resolved versionName and versionCode."
+    val printedName = resolvedVersionName
+    val printedCode = resolvedVersionCode
+    doLast {
+        println("versionName=" + printedName)
+        println("versionCode=" + printedCode)
+    }
 }
 
 // AGP's test-platform tooling (_internal-unified-test-platform-*) resolves Bouncy Castle 1.79 here.

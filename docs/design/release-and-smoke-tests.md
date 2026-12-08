@@ -1,32 +1,30 @@
 # Release workflow and CI smoke tests (issue #5)
 
-Status: checkpoints 1 to 4 of #5 (P1 in #2) are implemented and passed the PR gate (runs 47846012444 and 47992177078). Checkpoints 5 and 6, the release workflow rebuild and its tests and docs, are not started. Sections for those checkpoints describe the plan.
+Status: all six checkpoints of #5 (P1 in #2) are implemented. Checkpoints 1 to 4 passed the PR gate in earlier runs, and the checks for 5 and 6 run in the gate for the final commit. The release workflow itself only runs on a tag or a manual dispatch; a manual dispatch passed, and the tag path first runs after merge.
 
 ## Goals
 
 1. Run the smoke test that #3 left manual (browser login, and a Home Assistant style call with `X-Access-Code`) in the required `PR gate`, on an Android TV emulator.
-2. Replace the overlapping triggers in `build-release.yml` with one protected, tag-driven release path.
+2. Replace the overlapping triggers in `build-release.yml` with one tag-driven release path.
 3. Make the `PR gate` failure message name the failing job.
 
 Out of scope: APK attestation (P3), Dependabot (P2), minSdk change (P4), service refactor (P5), HTTP refactor (P6), HTTPS/TLS.
 
-## Current state (master 0632572)
+## Starting point (master 0632572)
 
-`build-release.yml` runs on three triggers: a `v*` tag push, a release created event, and manual dispatch. It has `contents: write` for the whole workflow, uses actions by tag (`checkout@v4`, `setup-java@v4`, `upload-artifact@v4`, `softprops/action-gh-release@v1`), decodes the keystore in the same job that builds, and sets `versionCode` to `GITHUB_RUN_NUMBER`. A run from a non-tag ref builds version `1.0.<run number>`. `app/build.gradle.kts` defaults to versionCode 5 and versionName 0.3.2 when no CI properties are given.
+`build-release.yml` ran on three triggers: a `v*` tag push, a release created event, and manual dispatch. It had `contents: write` for the whole workflow, used actions by tag (`checkout@v4`, `setup-java@v4`, `upload-artifact@v4`, `softprops/action-gh-release@v1`), decoded the keystore in the job that builds, and set `versionCode` to `GITHUB_RUN_NUMBER`. A run from a non-tag ref built version `1.0.<run number>`. `app/build.gradle.kts` defaulted to versionCode 5 and versionName 0.3.2.
 
-`pr.yml` runs build/lint/unit tests, CodeQL, dependency submission, dependency review, the emulator smoke test and the aggregate `PR gate`.
-
-## Emulator smoke test (checkpoint 2, implemented)
+## Emulator smoke test (checkpoint 2)
 
 ### Job
 
 A job `smoke` in `pr.yml`, with the same draft-skipping `if` as the other jobs, `permissions: contents: read`, no secrets, and a 45 minute timeout. It is a mandatory input of `PR gate`. It does not depend on the `build` job: it builds its own debug APK (`:app:assembleDebug`) so that it starts in parallel with the other jobs.
 
 - Runner: `ubuntu-latest`. KVM is enabled first with a udev rule for `/dev/kvm`, as the emulator action documents.
-- Emulator: `api-level: 34`, `target: android-tv`, `arch: x86`, `profile: tv_1080p`, `disable-animations: true`, through `reactivecircus/android-emulator-runner` pinned to the v2.38.0 commit. The `x86` image booted on the hosted runner in both gate runs. Whether an `x86_64` image of this target exists or boots was not tested, so `x86` is the recorded choice. An informational step lists the Android TV images the SDK offers.
+- Emulator: `api-level: 34`, `target: android-tv`, `arch: x86`, `profile: tv_1080p`, `disable-animations: true`, through `reactivecircus/android-emulator-runner` pinned to the v2.38.0 commit. The `x86` image booted on the hosted runner in every gate run. Whether an `x86_64` image of this target exists or boots was not tested, so `x86` is the recorded choice. An informational step lists the Android TV images the SDK offers.
 - The script is `scripts/ci/smoke-test.sh`. It exits non-zero if any check fails, and the step fails with it.
 
-Not implemented, deliberately left for later: an AVD cache, and a retry for emulator boot. The first two runs booted on the first attempt, so neither is justified yet. Test failures are never retried.
+Not implemented, deliberately: an AVD cache, and a retry for emulator boot. Every run so far booted on the first attempt. Test failures are never retried.
 
 ### Reading the access code
 
@@ -71,7 +69,7 @@ The lockout case (9) runs last, because it locks the loopback address for 60 sec
 
 Logcat, the response log of the request matrix (`results.log`), and a screenshot are uploaded on every run as `smoke-test-results`, with 14 day retention, as for the other jobs.
 
-## Home Assistant contract tests (checkpoint 3, implemented)
+## Home Assistant contract tests (checkpoint 3)
 
 There is no separate fixture file. `scripts/ci/ha-contract.py`, run from the smoke script just before the lockout cases, reads the `rest_command` examples in `HomeAssistant.md`, fills in the placeholders the way Home Assistant would (`{{ name }}` and `| default('...')` only), and sends the resulting requests to the emulator. A change to a documented example, or to what the server does with it, then fails CI.
 
@@ -86,56 +84,65 @@ It checks that:
 
 Existing request shapes must not change (P6 keeps this rule).
 
-## PR gate message (checkpoint 4, implemented)
+## PR gate message (checkpoint 4)
 
 The aggregate job prints each mandatory job's result, lists failed or cancelled jobs by name, and lists skipped jobs separately. It prints the draft hint only when the PR is a draft; otherwise a skipped job is reported as skipped because a job it depends on did not succeed. Behavior is otherwise unchanged: it fails unless every mandatory job succeeded, now with `smoke` in the mandatory set. Dependency review is only required on pull requests. The failure path has not yet run on a real failing job.
 
-## Release workflow (checkpoint 5, planned)
+## Release workflow (checkpoint 5)
+
+The workflow follows the setup of `mouldybread/adb-auto-enable`. The release steps are in `docs/releasing.md`.
 
 ### One trigger
 
-`build-release.yml` runs only on a push of a tag matching `v<major>.<minor>.<patch>` (with an optional pre-release suffix). The `release: created` trigger and `workflow_dispatch` are removed. A release is created by the workflow, never by hand, so there is one path.
+`build-release.yml` runs on a push of a tag matching `v[0-9]+.[0-9]+*`, and on manual dispatch, which builds and checks but never creates a release. The `release: created` trigger is removed. A release is created by the workflow as a draft, which the maintainer reviews and publishes.
 
-The tag must be on master (the job checks that the tagged commit is an ancestor of `origin/master`). A tag ruleset limits who can create `v*` tags. That is a repository setting, recorded in #5 once done.
+For a tag build the job requires the strict form `vMAJOR.MINOR[.PATCH]`, a minor and patch of at most 99, no higher existing `v*` tag, and a tagged commit that is an ancestor of `origin/master`. A tag ruleset limiting who can create `v*` tags is a repository setting, and is not done (see the open decisions).
 
-### Jobs and permissions
+### Job and permissions
 
-- `verify`: runs the unit tests, lint and the emulator smoke test on the tagged commit. Read-only, no secrets.
-- `build`: builds the signed release APK. It is the only job that gets the signing secrets, through a protected `release` environment with required reviewers, and it has `contents: read`.
-- `publish`: downloads the build artifact and creates the GitHub release. It is the only job with `contents: write`, and it has no signing secrets.
-- Actions are pinned by commit SHA, with the version in a comment, as in `pr.yml`. `softprops/action-gh-release@v1` is replaced with a pinned version, or with `gh release create` using `GITHUB_TOKEN`.
-- Top-level `permissions: contents: read`.
+One job, `build`, with `contents: write` to create the draft release, and top-level `permissions: contents: read`. It uses the signing secrets in the same job. Actions are pinned by commit SHA, and the JDK, Gradle setup and `bash ./gradlew` calls match `pr.yml`. The job runs the unit tests, decodes the keystore, builds the release APK, verifies it, renames it, writes a SHA-256 checksum, uploads the artifact, and for tag builds creates the draft release with `softprops/action-gh-release` pinned to a commit. The keystore file is removed in a final `if: always()` step.
 
 ### Version rules
 
-- The tag is the only version input: `v1.2.3` gives versionName `1.2.3`. A tag that does not match the pattern fails the job before any build.
-- `versionCode` is derived from the version, not from `GITHUB_RUN_NUMBER`: `major * 1_000_000 + minor * 1_000 + patch`. Each of minor and patch must be below 1000. This is monotonic for any increasing tag, and a re-run of the same tag produces the same code.
-- The job reads the latest published release's `versionCode` (recorded in the release notes by this workflow, and read from the APK for older releases with `aapt2`/`apkanalyzer` where possible) and fails unless the new code is greater.
-- Existing releases were built with `GITHUB_RUN_NUMBER` as the code. The first release under the new rule must exceed the highest code ever published. The implementation checks this against the release history and, if needed, the first tag sets a floor. This is an open decision (see below).
+The tag is the only version input. `versionName` and `versionCode` are derived in `app/build.gradle.kts`: `versionCode = major * 1000000 + minor * 10000 + patch * 100 + build`, where `build` is the number of commits since the tag in a `git describe` name, capped at 99, and 0 for a tag build. For a tag build the workflow computes the expected code in shell too and fails if the built APK differs. Without any version input and without git tags the build is `0.0.0-dev` with code 1.
+
+Releases up to 0.3.3 used `GITHUB_RUN_NUMBER` as the code, a small number. The new codes (0.3.4 is 30400) are far above it, so no floor or offset is needed and existing installs update normally.
 
 ### Certificate continuity
 
-The job downloads the previous release APK and compares the signing certificate SHA-256 (`apksigner verify --print-certs`) with the new APK. A different certificate fails the job, because installed copies would not update. The first release after a key change needs an explicit, reviewed override, which this design does not provide.
+The job compares the SHA-256 of the APK's signing certificate with the repository variable `EXPECTED_CERT_SHA256` and fails on a mismatch or if the variable is missing. The variable was set from the signing certificate and checked against the published v0.3.3 APK. This replaces the earlier plan to download the previous release APK and compare against it.
 
-### Signing
+### Differences from the first plan
 
-The keystore is decoded to a file in the runner's temporary directory, outside the workspace, with `umask 077`, and removed in a final step that runs `if: always()`. Secrets are never echoed. The APK is verified with `apksigner verify` before upload.
+- One job instead of separate `verify`, `build` and `publish` jobs. The signing secrets and `contents: write` share a job.
+- The smoke test does not run again on the tag commit. The tag must be on `master`, and the push to `master` runs the PR checks.
+- Manual dispatch is kept, as a build-only dry run that also uses the signing secrets.
+- The release is a draft, not published by the workflow.
+- No build provenance attestation (P3).
 
 ### Not in this PR
 
-This PR does not tag, sign, publish or deploy. The release workflow is first exercised by a pre-release tag after merge, decided by the maintainer.
+This PR does not tag, publish or deploy. The tag path is first exercised by a pre-release tag after merge, decided by the maintainer.
+
+## Version rule tests (checkpoint 6)
+
+`scripts/ci/test-version-rules.sh` runs the real build logic. It calls Gradle with `-PCI_VERSION_NAME=<version>` and the `:app:printVersion` task, which prints the resolved `versionName` and `versionCode`, and runs in the `build` job of the PR gate. It checks the release versions (0.3.3, 0.3.4, 0.3.5, 0.4.0, 1.0, 1.2.3, 0.99.99), untagged builds (5 and 99 commits since the tag, a count above 99 being capped, and a suffix that is not a describe name), and refused versions (minor or patch above 99, text that is not a version, a leading `v`). It also checks that codes increase across the sequence of releases and untagged builds.
+
+Not covered until the first tag: the tag format, highest-tag and master-ancestry checks in `build-release.yml`, the shell code that computes the expected `versionCode`, and the `git describe` path with no `-PCI_VERSION_NAME`.
 
 ## Decisions
 
 Resolved:
 
-- **Emulator image.** `android-tv`, API 34, `x86`, on the hosted runner. It booted in both gate runs. An `x86_64` image was not tried. If the image ever stops booting, fall back to `google_apis` API 34 with the same script and record the change here.
+- **Emulator image.** `android-tv`, API 34, `x86`, on the hosted runner. An `x86_64` image was not tried. If the image ever stops booting, fall back to `google_apis` API 34 with the same script and record the change here.
 - **Required check naming.** `smoke` is required only through `PR gate`, so the ruleset is unchanged.
+- **versionCode floor.** No floor or offset: the new formula is far above the old run-number codes.
+- **Certificate continuity.** A repository variable, `EXPECTED_CERT_SHA256`.
 
 Open:
 
-1. **versionCode floor.** Past releases used `GITHUB_RUN_NUMBER`. Options: start the new formula above the highest published code, or keep an offset. Needs the release history.
-2. **Tag protection.** Whether to use a tag ruleset or the protected `release` environment alone to limit who can release.
+1. **Tag protection.** A tag ruleset on `v*` is recommended to limit who can release. It is a repository setting that the maintainer has to make, and it is not done.
+2. **Dispatch with secrets.** Manual dispatch from any branch can read the signing secrets. Removing the dispatch trigger would close that, at the cost of the dry run.
 
 ## Checkpoint plan
 
@@ -145,5 +152,5 @@ Each checkpoint is a commit on one branch and one PR. CI runs when the PR is mar
 2. `smoke` job and `scripts/ci/smoke-test.sh`. Done.
 3. Home Assistant contract check, `scripts/ci/ha-contract.py`. Done.
 4. `PR gate` message and mandatory set. Done.
-5. `build-release.yml` rebuild, without tagging.
-6. Tests for the version and versionCode rules, and the docs.
+5. `build-release.yml` rebuild and the derived `versionCode`, without tagging. Done.
+6. Version rule tests, `docs/releasing.md`, and this document brought up to date. Done.

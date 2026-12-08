@@ -47,6 +47,10 @@ jobs:
       - name: Build debug APK, lint and run unit tests
         run: bash ./gradlew --stacktrace :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 
+      # versionName and versionCode rules from app/build.gradle.kts, run through Gradle.
+      - name: Test version rules
+        run: bash scripts/ci/test-version-rules.sh
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -99,14 +103,14 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       # Informational: shows which Android TV images the SDK offers, so a wrong api-level, target
-      # or arch below is easy to spot in the first run.
+      # or arch below is easy to spot.
       - name: List Android TV system images
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -i 'android-tv' | grep 'android-34' || true
 
-      # Pinned to a release commit. The image is api 34, android-tv; arch x86 is used because the
-      # TV images may not exist for x86_64 (design doc, open decision 3). One boot retry only:
-      # the script's own failures are never retried.
+      # Pinned to a release commit. api 34, android-tv, arch x86: it booted on the hosted runner
+      # in every gate run so far (x86_64 was not tried). There is no boot retry; add one only if
+      # boots turn flaky. The script's own failures are never retried.
       - name: Run smoke test on an Android TV emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
