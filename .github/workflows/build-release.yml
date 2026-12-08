@@ -3,6 +3,7 @@ name: Build and Release APK
 # One release path, ported from mouldybread/adb-auto-enable. A pushed tag vMAJOR.MINOR[.PATCH] builds,
 # verifies and signs the APK, then creates a DRAFT release. A manual dispatch builds and verifies only.
 # Nothing is published until the draft is reviewed and published from the Releases page.
+# JDK, Gradle setup and Gradle calls match the jobs in pr.yml.
 
 on:
   push:
@@ -39,10 +40,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Resolve version
         id: version
@@ -84,8 +84,9 @@ jobs:
             echo "PUBLISH=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # gradlew is committed without the executable bit, so it runs through bash, as in pr.yml.
       - name: Run unit tests
-        run: ./gradlew --stacktrace :app:testDebugUnitTest
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest
 
       - name: Decode keystore
         env:
@@ -99,7 +100,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_NAME: ${{ steps.version.outputs.VERSION_NAME }}
-        run: ./gradlew --stacktrace assembleRelease -PCI_VERSION_NAME="$VERSION_NAME"
+        run: bash ./gradlew --stacktrace assembleRelease -PCI_VERSION_NAME="$VERSION_NAME"
 
       - name: Verify signature and version
         env:
