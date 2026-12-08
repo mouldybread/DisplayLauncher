@@ -38,8 +38,9 @@ Earlier versions had no authentication. After upgrading, the web server is still
 
 ### Requirements
 
-- Android 7.0 (API 24) or higher.
+- Android 10 (API 29) or higher.
 - Android 14+ recommended for full foreground service type compliance.
+- Android 7.0 to 9 devices cannot install releases after v0.3.3. v0.3.3 is the last release for them and has no access code (see [Upgrading from 0.3.x](#upgrading-from-03x)), so use it only on a network you trust.
 
 ### Setup Procedure
 

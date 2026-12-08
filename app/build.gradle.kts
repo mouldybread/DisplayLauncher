@@ -84,7 +84,8 @@ android {
 
     defaultConfig {
         applicationId = "com.tpn.displaylauncher"
-        minSdk = 24
+        // 29 is Android 10. v0.3.3 is the last release for Android 7 to 9 (docs/design/min-sdk-29.md).
+        minSdk = 29
         targetSdk = 35
 
         versionCode = resolvedVersionCode
