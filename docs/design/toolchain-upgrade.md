@@ -1,6 +1,6 @@
 # Toolchain upgrade: AGP, compileSdk and Compose BOM (issue #17)
 
-Status: design only. No build file is changed in this PR. Each step below is its own change, checked by the full `PR gate`.
+Status: design. The three steps below are commits on one branch, in this order, and one PR. The status of each is in the checkpoint list of #17.
 
 ## Why
 
@@ -35,19 +35,19 @@ The build also pins Bouncy Castle 1.87 for AGP's tooling, in the root `build.gra
 ## Decisions
 
 1. **Target AGP 9.1.1.** It is the smallest step that satisfies both library requirements: 9.1.0 or higher, and API 37.0 support. A later AGP is a separate change. This answers open decision 1 of #17.
-2. **Kotlin.** AGP 9.x has a runtime dependency on Kotlin Gradle plugin 2.2.10, which is above the 2.1.0 in the version catalog. The project builds with that mix today. Whether the Compose BOM 2026.12.00 needs a newer Compose compiler plugin, which follows the Kotlin version, is not known. The step that bumps the BOM finds out. If it fails there, the Kotlin version moves to the version AGP uses or newer, as its own commit.
+2. **Kotlin.** AGP 9.x has a runtime dependency on Kotlin Gradle plugin 2.2.10, which is above the 2.1.0 in the version catalog. The project builds with that mix today. Whether the Compose BOM 2026.12.00 needs a newer Compose compiler plugin, which follows the Kotlin version, is not known. The BOM commit finds out. If it fails there, the Kotlin version moves to the version AGP uses or newer, as its own commit.
 3. **`targetSdk` stays 35.** Only `compileSdk` changes. `compileSdk` is separate from `targetSdk`, which opts the app in to new runtime behavior. `minSdk` stays 29.
 4. **Netty.** The AGP bump might change the Netty advisories listed in #2. It is checked after the bump, with the dependency tree, and not assumed.
 5. **Bouncy Castle pin.** After the AGP bump, check whether 9.1.1 still pulls Bouncy Castle 1.79 and keep or drop the pin. Update the comments that name 9.0.1.
+6. **One PR, three commits.** The commits are pushed one at a time, and CI runs after each push, so a failure points at one change. The PR is merged with a rebase merge, or a merge commit, so the three commits stay separate on `master`. A squash merge would lose that.
 
-## Steps
-
-Each step is a separate PR with its own CI run.
+## Commits
 
 1. **AGP 9.1.1.** Change `agp` in the version catalog. Check Gradle, lint and unit tests, and the smoke tests on API 29 and API 34. Review the Bouncy Castle pin and the comments.
 2. **`compileSdk` 37.** Change `compileSdk` in `app/build.gradle.kts`. The CI image must have the API 37 platform. Check the same jobs.
-3. **Compose BOM 2026.12.00.** Rebase #13 with `@dependabot rebase`, or recreate it. If a Compose API changed, fix the code in a separate commit. Check the same jobs.
-4. **Record.** Update #2 and, if resolved, the Netty follow-up.
+3. **Compose BOM 2026.12.00.** Change `composeBom` in the version catalog, the same line Dependabot's #13 changes. If a Compose API changed, fix the code in a separate commit. Check the same jobs. Then close #13 with `@dependabot close`, because this PR replaces it.
+
+Then update #2 and, if resolved, the Netty follow-up.
 
 ## What the checks do not show
 
@@ -55,4 +55,4 @@ The emulator smoke test covers the HTTP API and login. It does not show how the 
 
 ## Release
 
-The first release after step 3 should say that the app now builds with `compileSdk` 37 and a newer Compose. It does not change which Android versions can run it.
+The first release after this change should say that the app now builds with `compileSdk` 37 and a newer Compose. It does not change which Android versions can run it.
