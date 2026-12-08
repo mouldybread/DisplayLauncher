@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Overlay smoke test (#22): opens the settings overlay on the Android TV emulator with D-pad
+# key events and checks what is on screen. Run by the "smoke" job in .github/workflows/pr.yml
+# after scripts/ci/smoke-test.sh, which has already installed and started the debug APK.
+#
+# The overlay is Compose UI. Its text is read with `uiautomator dump`. The highlighted button
+# is drawn as a border and is not in the accessibility tree, so the checks look at what the
+# keys do (labels that change), not at the highlight.
+#
+# Screenshots go to the smoke test artifacts. They show the access code of a throwaway
+# emulator.
+
+set -u
+
+PKG=com.tpn.displaylauncher
+OUT=${SMOKE_OUT:-smoke-artifacts}/overlay
+UI="$OUT/ui.xml"
+failures=0
+
+mkdir -p "$OUT"
+: > "$OUT/results.log"
+
+log() { printf '%s\n' "$*" | tee -a "$OUT/results.log"; }
+pass() { log "PASS  $1"; }
+fail() { log "FAIL  $1"; failures=$((failures + 1)); }
+
+shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
+
+key() {
+  adb shell input keyevent "$@"
+  sleep 1
+}
+
+# dump_ui: leaves the current screen as XML in $UI. It retries, because uiautomator can fail
+# while the screen is changing.
+dump_ui() {
+  local i
+  for i in 1 2 3; do
+    rm -f "$UI"
+    adb shell uiautomator dump /sdcard/overlay-ui.xml > /dev/null 2>&1
+    adb exec-out cat /sdcard/overlay-ui.xml > "$UI" 2>/dev/null
+    if grep -q '<hierarchy' "$UI" 2>/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+# shows TEXT: true when the screen has a node with exactly this text.
+shows() { grep -Eq "(text|content-desc)=\"$1\"" "$UI" 2>/dev/null; }
+shows_title() { grep -Eq '(text|content-desc)="[^"]*Display Launcher"' "$UI" 2>/dev/null; }
+
+# expect_shows LABEL TEXT
+expect_shows() {
+  if shows "$2"; then pass "$1"; else fail "$1: '$2' is not on screen"; fi
+}
+
+# expect_hidden LABEL: the overlay title must be gone, and the screen must have been readable.
+expect_hidden() {
+  if ! dump_ui; then
+    fail "$1: could not read the screen"
+  elif shows_title; then
+    fail "$1: the overlay is still on screen"
+  else
+    pass "$1"
+  fi
+}
+
+# ---- Setup ----------------------------------------------------------------------------------
+
+adb wait-for-device
+adb shell am start -n "$PKG/.MainActivity" > /dev/null 2>&1 || true
+sleep 3
+
+expect_hidden "overlay is hidden at first"
+
+# ---- Open: three D-pad down presses within a second of each other ---------------------------
+
+opened=0
+for attempt in 1 2 3; do
+  adb shell input keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
+  sleep 2
+  if dump_ui && shows_title; then
+    opened=1
+    break
+  fi
+  log "overlay not open after attempt $attempt"
+done
+shot overlay-open
+
+if [ "$opened" -ne 1 ]; then
+  fail "three D-pad down presses open the overlay"
+  log "$failures overlay check(s) failed"
+  exit 1
+fi
+pass "three D-pad down presses open the overlay (attempt $attempt)"
+
+# ---- What the overlay shows -----------------------------------------------------------------
+
+if grep -Eq '(text|content-desc)="Access code: [0-9]{3} [0-9]{3}"' "$UI"; then
+  pass "access code is shown in the form 123 456"
+else
+  fail "access code is not shown in the form 123 456"
+fi
+
+for label in "Set Default" "Android Settings" "New code" "Web server: On" "Remote install: Off" "Hide UI"; do
+  expect_shows "button '$label' is shown" "$label"
+done
+
+# ---- D-pad: New code needs a second press, and moving away cancels it -----------------------
+
+key KEYCODE_DPAD_RIGHT
+key KEYCODE_DPAD_RIGHT
+key KEYCODE_DPAD_CENTER
+if dump_ui; then
+  expect_shows "New code asks for a second press" "Press again: new code"
+else
+  fail "New code asks for a second press: could not read the screen"
+fi
+shot new-code-confirm
+
+key KEYCODE_DPAD_LEFT
+if dump_ui; then
+  expect_shows "moving left cancels the confirmation" "New code"
+else
+  fail "moving left cancels the confirmation: could not read the screen"
+fi
+
+# ---- Back closes the overlay ----------------------------------------------------------------
+
+key KEYCODE_BACK
+expect_hidden "Back closes the overlay"
+shot overlay-closed
+
+adb shell rm -f /sdcard/overlay-ui.xml > /dev/null 2>&1 || true
+
+# ---- Result ---------------------------------------------------------------------------------
+
+log ""
+if [ "$failures" -ne 0 ]; then
+  log "$failures overlay check(s) failed"
+  exit 1
+fi
+log "All overlay checks passed"
