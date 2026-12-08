@@ -66,21 +66,34 @@ tasks.register("printVersion") {
     }
 }
 
-// AGP's test-platform tooling (_internal-unified-test-platform-*) resolves Bouncy Castle 1.79 here.
-// Keep in step with the buildscript pin in the root build.gradle.kts. Bouncy Castle is not on the
-// app's runtime classpath, so this only touches AGP tooling configurations.
+// AGP's test-platform tooling (_internal-unified-test-platform-*) resolves Bouncy Castle 1.79 here,
+// and AGP 9.5.3 brings Guava 33.4.0-jre (GHSA-xxph-c9ww-hj94, fixed in 33.7.2).
+// Keep in step with the buildscript pins in the root build.gradle.kts. Neither library is on the
+// app's runtime classpath, so this only touches AGP tooling configurations. The Guava rule only
+// matches the -jre flavor that AGP uses.
 configurations.configureEach {
     resolutionStrategy.eachDependency {
         if (requested.group == "org.bouncycastle" && requested.name.endsWith("-jdk18on")) {
             useVersion("1.87")
-            because("1.79 from AGP 9.0.1 is affected by advisories fixed in 1.85")
+            because("1.79 from AGP is affected by advisories fixed in 1.85")
+        }
+        if (requested.group == "com.google.guava" && requested.name == "guava" &&
+            requested.version?.endsWith("-jre") == true
+        ) {
+            useVersion("33.7.2-jre")
+            because("33.4.0-jre from AGP is affected by GHSA-xxph-c9ww-hj94, fixed in 33.7.2")
         }
     }
 }
 
 android {
     namespace = "com.tpn.displaylauncher"
-    compileSdk = 36
+    // Compose 1.13.1 requires API 37.1 or later (minor API level 1 of API 37).
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.tpn.displaylauncher"
