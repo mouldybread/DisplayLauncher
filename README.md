@@ -42,6 +42,16 @@ Earlier versions had no authentication. After upgrading, the web server is still
 - Android 14+ recommended for full foreground service type compliance.
 - Android 7.0 to 9 devices cannot install releases after v0.3.3. v0.3.3 is the last release for them and has no access code (see [Upgrading from 0.3.x](#upgrading-from-03x)), so use it only on a network you trust.
 
+### Verifying the Download
+
+Releases after v0.3.3 carry a signed build provenance attestation. With the [GitHub CLI](https://cli.github.com/) installed and signed in, check the APK before installing it:
+
+```bash
+gh attestation verify DisplayLauncher-vX.Y.Z.apk --repo mouldybread/DisplayLauncher
+```
+
+The check passes when GitHub holds a signed record that this repository's release workflow built that exact file. Each release also has a `.sha256` file: `sha256sum -c DisplayLauncher-vX.Y.Z.apk.sha256`. See [docs/releasing.md](./docs/releasing.md) for details.
+
 ### Setup Procedure
 
 1. Install the APK package on the target device.
@@ -208,3 +218,4 @@ requests.post('http://192.168.1.100:9091/api/launch',
 - **[API Reference](./API.md)** - Detailed REST API endpoint specification.
 - **[Home Assistant Integration Guide](./HomeAssistant.md)** - Integration examples for automation platforms.
 - **[Security Policy](./SECURITY.md)** - Security model and how to report a vulnerability.
+- **[Releasing](./docs/releasing.md)** - How releases are built, signed, attested and verified.
