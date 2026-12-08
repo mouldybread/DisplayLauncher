@@ -88,7 +88,7 @@ configurations.configureEach {
 
 android {
     namespace = "com.tpn.displaylauncher"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.tpn.displaylauncher"
