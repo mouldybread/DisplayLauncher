@@ -7,6 +7,8 @@
 # `Host: 127.0.0.1:9091`. The access code is read from the app's private preferences with
 # `run-as`, which works because this is a debug build. The code is never printed.
 #
+# scripts/ci/ha-contract.py replays the Home Assistant examples from HomeAssistant.md.
+#
 # Order matters: the lockout checks run last because they lock 127.0.0.1 for 60 seconds, and
 # the global limit (20 wrong codes in 10 minutes) must stay out of reach (this script sends 5).
 
@@ -196,6 +198,14 @@ printf 'not an apk' > "$OUT/not-an-apk.bin"
 http POST /api/upload-apk -H "X-Access-Code: $CODE" -F "file=@$OUT/not-an-apk.bin"
 expect "upload is refused while remote install is off" 403
 rm -f "$OUT/not-an-apk.bin"
+
+# ---- Home Assistant contract (documented examples, replayed) --------------------------------
+
+CODE="$CODE" BASE="$BASE" PKG="$PKG" python3 scripts/ci/ha-contract.py 2>&1 | tee -a "$OUT/results.log"
+if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+  failures=$((failures + 1))
+  log "FAIL  Home Assistant contract check (see the ha-contract lines above)"
+fi
 
 # ---- Lockout (last: it locks 127.0.0.1 for 60 s) --------------------------------------------
 

@@ -212,27 +212,49 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Fails unless every mandatory job succeeded; skipped counts as failed. Dependency review
-      # only runs on pull requests, so on pushes to master it may be skipped.
+      # Passes only when every mandatory job succeeded. A skipped job counts as a failure; the
+      # message names the failed and skipped jobs and mentions drafts only when the PR is one.
+      # Dependency review only runs on pull requests, so it is ignored on pushes to master.
       - name: Check required jobs
         env:
           EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           BUILD: ${{ needs.build.result }}
           SMOKE: ${{ needs.smoke.result }}
           CODEQL: ${{ needs.codeql.result }}
           SUBMISSION: ${{ needs.dependency-submission.result }}
           REVIEW: ${{ needs.dependency-review.result }}
         run: |
-          echo "build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION dependency-review=$REVIEW"
-          fail=0
-          for result in "$BUILD" "$SMOKE" "$CODEQL" "$SUBMISSION"; do
-            [ "$result" = "success" ] || fail=1
-          done
+          results="build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION"
           if [ "$EVENT" = "pull_request" ]; then
-            [ "$REVIEW" = "success" ] || fail=1
+            results="$results dependency-review=$REVIEW"
           fi
-          if [ "$fail" -ne 0 ]; then
-            echo "::error::A mandatory job did not succeed. Draft PRs always fail this check; mark the PR ready to run the checks."
-            exit 1
+          echo "$results"
+
+          failed=""
+          skipped=""
+          for entry in $results; do
+            name="${entry%%=*}"
+            result="${entry#*=}"
+            case "$result" in
+              success) ;;
+              skipped) skipped="$skipped $name" ;;
+              *) failed="$failed $name($result)" ;;
+            esac
+          done
+
+          if [ -z "$failed" ] && [ -z "$skipped" ]; then
+            echo "All mandatory jobs succeeded."
+            exit 0
           fi
-          echo "All mandatory jobs succeeded."
+          if [ -n "$failed" ]; then
+            echo "::error::Mandatory jobs failed or were cancelled:$failed"
+          fi
+          if [ -n "$skipped" ]; then
+            if [ "$DRAFT" = "true" ]; then
+              echo "::error::Jobs skipped because this PR is a draft:$skipped. Mark the PR ready for review to run the checks."
+            else
+              echo "::error::Jobs skipped:$skipped. A job they depend on did not succeed."
+            fi
+          fi
+          exit 1
