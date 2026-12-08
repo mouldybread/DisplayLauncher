@@ -3,6 +3,56 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Versioning: versionName is the single source of truth and versionCode is derived from it
+// as major*1000000 + minor*10000 + patch*100 + build (minor and patch must be <= 99).
+//   CI/tag build : -PCI_VERSION_NAME=0.3.4  (passed by build-release.yml from the git tag)
+//   CI/dispatch  : -PCI_VERSION_NAME=0.3.4-1-ga07866c (git describe; never published)
+//   Local build  : derived from `git describe --tags --match v[0-9]*`, so it matches CI
+//   No git/tags  : 0.0.0-dev (versionCode 1)
+// build is the number of commits since the tag, read from a git describe name such as
+// 0.3.4-12-gabc1234 and capped at 99. It is 0 for a tag build and for any other suffix. A release
+// is therefore the lowest code of its patch level, every untagged build on top of it has a higher
+// code and installs over it, and the next patch release (+100) is higher than all of them.
+// Releases before this scheme used GITHUB_RUN_NUMBER as the code, which is far below the codes
+// this scheme gives (0.3.4 is 30400), so existing installs update normally.
+// Tag builds can never carry a suffix: build-release.yml rejects suffixed tags.
+val semverRegex = Regex("^v?([0-9]+)[.]([0-9]+)(?:[.]([0-9]+))?")
+val strictVersionRegex = Regex("^[0-9]+[.][0-9]+([.][0-9]+)?(-[0-9A-Za-z.-]+)?$")
+val describeBuildRegex = Regex("^[0-9]+[.][0-9]+(?:[.][0-9]+)?-([0-9]+)-g[0-9a-f]+$")
+
+fun gitDescribe(): String? = try {
+    providers.exec {
+        commandLine("git", "describe", "--tags", "--match", "v[0-9]*")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim().ifEmpty { null }
+} catch (e: Exception) {
+    null
+}
+
+val ciVersionName: String? = (project.findProperty("CI_VERSION_NAME") as? String)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+if (ciVersionName != null && !strictVersionRegex.matches(ciVersionName)) {
+    throw GradleException("CI_VERSION_NAME '" + ciVersionName + "' must look like MAJOR.MINOR[.PATCH][-suffix]")
+}
+
+val resolvedVersionName: String = ciVersionName
+    ?: gitDescribe()?.removePrefix("v")
+    ?: "0.0.0-dev"
+
+val resolvedVersionCode: Int = run {
+    val m = semverRegex.find(resolvedVersionName) ?: return@run 1
+    val major = m.groupValues[1].toInt()
+    val minor = m.groupValues[2].toInt()
+    val patch = m.groupValues[3].ifEmpty { "0" }.toInt()
+    if (minor > 99 || patch > 99) {
+        throw GradleException("minor and patch must be <= 99 for versionCode scheme: " + resolvedVersionName)
+    }
+    val build = describeBuildRegex.find(resolvedVersionName)
+        ?.groupValues?.get(1)?.toIntOrNull()?.coerceAtMost(99) ?: 0
+    (major * 1000000 + minor * 10000 + patch * 100 + build).coerceAtLeast(1)
+}
+
 // AGP's test-platform tooling (_internal-unified-test-platform-*) resolves Bouncy Castle 1.79 here.
 // Keep in step with the buildscript pin in the root build.gradle.kts. Bouncy Castle is not on the
 // app's runtime classpath, so this only touches AGP tooling configurations.
@@ -24,8 +74,8 @@ android {
         minSdk = 24
         targetSdk = 35
 
-        versionCode = (project.findProperty("CI_VERSION_CODE") as? String)?.toIntOrNull() ?: 5
-        versionName = project.findProperty("CI_VERSION_NAME") as? String ?: "0.3.2"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
