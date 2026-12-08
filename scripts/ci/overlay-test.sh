@@ -104,7 +104,7 @@ else
   fail "access code is not shown in the form 123 456"
 fi
 
-for label in "Set Default" "Android Settings" "New code" "Web server: On" "Remote install: Off" "Hide UI"; do
+for label in "Set Default" "Android Settings" "New code" "Web server: On" "Remote install: Off" "Hide UI (deliberate failure)"; do
   expect_shows "button '$label' is shown" "$label"
 done
 
