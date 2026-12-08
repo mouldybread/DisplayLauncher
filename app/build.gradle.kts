@@ -88,7 +88,12 @@ configurations.configureEach {
 
 android {
     namespace = "com.tpn.displaylauncher"
-    compileSdk = 37
+    // Compose 1.13.1 requires API 37.1 or later (minor API level 1 of API 37).
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.tpn.displaylauncher"
