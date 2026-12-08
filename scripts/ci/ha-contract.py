@@ -158,10 +158,8 @@ for document, text in (("HomeAssistant.md", home_assistant), ("API.md", api_doc)
     missing = sorted(set(re.findall(r"rest_command\.([A-Za-z0-9_]+)", text)) - defined)
     if not missing:
         ok(f"{document} only refers to defined REST commands")
-    elif document == "HomeAssistant.md":
-        bad(f"{document} refers to undefined REST commands: {', '.join(missing)}")
     else:
-        print(f"WARN  ha-contract: {document} refers to undefined REST commands: {', '.join(missing)}")
+        bad(f"{document} refers to undefined REST commands: {', '.join(missing)}")
 
 
 def replay(label, name, extra_values, expected_status=200, expected_text=None):
