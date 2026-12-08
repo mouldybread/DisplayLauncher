@@ -1,0 +1,47 @@
+# Weekly version updates. See docs/design/dependabot.md.
+# Auto-merge is off: every update is a PR that runs the required PR gate.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    # A dependency goes into the first group whose pattern matches it.
+    groups:
+      androidx:
+        patterns:
+          - "androidx.*"
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+      agp:
+        patterns:
+          - "com.android.*"
+      other:
+        patterns:
+          - "*"
+    # Kotlin and AGP major versions are bumped by hand, together.
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "com.android.*"
+        update-types:
+          - "version-update:semver-major"
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns:
+          - "*"
