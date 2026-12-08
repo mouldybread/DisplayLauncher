@@ -1,6 +1,6 @@
 # Release workflow and CI smoke tests (issue #5)
 
-Status: all six checkpoints of #5 (P1 in #2) are implemented. Checkpoints 1 to 4 passed the PR gate in earlier runs, and the checks for 5 and 6 run in the gate for the final commit. The release workflow itself only runs on a tag or a manual dispatch; a manual dispatch passed, and the tag path first runs after merge.
+Status: all six checkpoints of #5 (P1 in #2) are implemented and the PR gate passed with all of them in place. The release workflow itself only runs on a tag or a manual dispatch. A manual dispatch passed with the real certificate variable, and the fingerprint matched the published v0.3.3 APK. The tag path first runs after merge.
 
 ## Goals
 
@@ -80,7 +80,7 @@ It checks that:
 - the `launch_app`, `launch_intent` (defaults, YouTube, camera extra) and `uninstall` examples get the documented answers (200 with a `success` field, and 403 with "turned off" for uninstall while remote install is off);
 - three `launch-intent` bodies in the `API.md` curl examples are still in the file and are accepted;
 - an address by hostname gets 403 with "Unrecognized Host";
-- `HomeAssistant.md` refers only to defined `rest_command` names. For `API.md` this is a warning, not a failure, because `API.md` currently refers to `rest_command.launch_app_with_intent`, which is not defined (the defined name is `display_launcher_launch_intent`). Fix that line in `API.md`, then make the check fail for both files.
+- `HomeAssistant.md` and `API.md` refer only to defined `rest_command` names. `API.md` used to refer to `rest_command.launch_app_with_intent`, a name from before the commands got the `display_launcher_` prefix (the rewrite in d536174). It now uses `display_launcher_launch_intent`, and an undefined name in either file fails the check.
 
 Existing request shapes must not change (P6 keeps this rule).
 
@@ -96,7 +96,7 @@ The workflow follows the setup of `mouldybread/adb-auto-enable`. The release ste
 
 `build-release.yml` runs on a push of a tag matching `v[0-9]+.[0-9]+*`, and on manual dispatch, which builds and checks but never creates a release. The `release: created` trigger is removed. A release is created by the workflow as a draft, which the maintainer reviews and publishes.
 
-For a tag build the job requires the strict form `vMAJOR.MINOR[.PATCH]`, a minor and patch of at most 99, no higher existing `v*` tag, and a tagged commit that is an ancestor of `origin/master`. A tag ruleset limiting who can create `v*` tags is a repository setting, and is not done (see the open decisions).
+For a tag build the job requires the strict form `vMAJOR.MINOR[.PATCH]`, a minor and patch of at most 99, no higher existing `v*` tag, and a tagged commit that is an ancestor of `origin/master`. A tag ruleset on `v*` limits who can create, move or delete release tags. It is a repository setting, and the maintainer has created it.
 
 ### Job and permissions
 
@@ -114,7 +114,7 @@ The job compares the SHA-256 of the APK's signing certificate with the repositor
 
 ### Differences from the first plan
 
-- One job instead of separate `verify`, `build` and `publish` jobs. The signing secrets and `contents: write` share a job.
+- One job instead of separate `verify`, `build` and `publish` jobs. The signing secrets and `contents: write` share a job, and there is no protected `release` environment.
 - The smoke test does not run again on the tag commit. The tag must be on `master`, and the push to `master` runs the PR checks.
 - Manual dispatch is kept, as a build-only dry run that also uses the signing secrets.
 - The release is a draft, not published by the workflow.
@@ -138,11 +138,11 @@ Resolved:
 - **Required check naming.** `smoke` is required only through `PR gate`, so the ruleset is unchanged.
 - **versionCode floor.** No floor or offset: the new formula is far above the old run-number codes.
 - **Certificate continuity.** A repository variable, `EXPECTED_CERT_SHA256`.
+- **Tag protection.** A tag ruleset on `v*`, created by the maintainer.
 
 Open:
 
-1. **Tag protection.** A tag ruleset on `v*` is recommended to limit who can release. It is a repository setting that the maintainer has to make, and it is not done.
-2. **Dispatch with secrets.** Manual dispatch from any branch can read the signing secrets. Removing the dispatch trigger would close that, at the cost of the dry run.
+1. **Dispatch with secrets.** Manual dispatch from any branch can read the signing secrets. Removing the dispatch trigger would close that, at the cost of the dry run.
 
 ## Checkpoint plan
 
