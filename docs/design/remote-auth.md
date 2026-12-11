@@ -1,6 +1,6 @@
 # Remote access control (issue #3)
 
-Status: implemented in `feature/3-remote-auth`. This document covers checkpoint 1 of #3. It records the model, the parameters and the decisions taken in the review on #3.
+Status: implemented in `feature/3-remote-auth`. This document covers checkpoint 1 of #3. It records the model, the parameters and the decisions taken in the review on #3. Statuses and results of the handlers are described in [http-api.md](./http-api.md).
 
 ## Threat model
 
@@ -38,7 +38,7 @@ No route turns settings on or off over the network. The web server, remote insta
 `LauncherWebServer.serve` runs these steps in order. No request body is read before step 6.
 
 1. Host check. The `Host` header must name the port 9091 on one of the device's current interface addresses (IPv4 or bracketed IPv6, scope removed), `127.0.0.1`, `localhost` or `[::1]`. Anything else gets `403`. This also blocks DNS rebinding, and hostnames are refused (decision 11a).
-2. Method check. `OPTIONS` and anything except `GET`, `HEAD` and `POST` get `405`. No CORS headers are ever sent.
+2. Method check. `OPTIONS` and anything except `GET`, `HEAD` and `POST` get `405`. No CORS headers are ever sent. A known path called with the wrong one of those three methods is decided later, in step 7.
 3. Size check, from `Content-Length` only:
    - `POST /api/upload-apk` needs a `Content-Length` (`411` without one) of at most 200 MiB plus 64 KiB of multipart overhead.
    - Every other `POST` needs a `Content-Length` of at most 16 KiB, or no body.
@@ -50,7 +50,7 @@ No route turns settings on or off over the network. The web server, remote insta
    - If both are missing, the request gets `401`, or the login page for `GET /`.
    - A wrong code gets `401`. A locked-out client gets `429` with `Retry-After`.
 6. Permission check. `/api/uninstall` and `/api/upload-apk` get `403` while remote install/uninstall is off.
-7. Handler. JSON bodies are read by the server itself, up to the declared length, without NanoHTTPD's temp-file path. Uploads use `parseBody` with an app-private temp directory.
+7. Handler. A known path with the wrong method gets `405` with an `Allow` header, and an unknown path gets `404`; both come after authentication, so an unauthenticated client learns nothing about which paths exist. JSON bodies are read by the server itself, up to the declared length, without NanoHTTPD's temp-file path. Uploads use `parseBody` with an app-private temp directory.
 
 Every response carries these headers:
 
@@ -93,7 +93,7 @@ Rejected requests close the connection, because their body may be unread.
   - NanoHTTPD temp files go to `cacheDir/http-tmp` and are deleted after each request.
   - The staged APK goes to `cacheDir/apk` under a server-generated name; the client's filename is never used.
   - Staged APKs older than 10 minutes are deleted on every upload and on every service monitor pass (every 60 s).
-- **Dialogs:** install and uninstall still need confirmation on the device's screen.
+- **Dialogs:** install and uninstall still need confirmation on the device's screen. The API answers `202` with `"status": "confirmation_requested"` when the dialog is open, not `200`.
 
 ## Web server setting
 
@@ -112,7 +112,7 @@ When the setting is turned off on the device, the service stops the server. The 
 - Request logs show the method and the path only; NanoHTTPD's `uri` excludes the query string.
 - Login and auth logs show the outcome only.
 - Client-visible errors never include `e.message`. Unexpected failures return a generic "Internal error. Check the device log." Parse failures return "Invalid JSON body".
-- Existing non-auth failure responses keep their current status (`200` with `"success": false`); meaningful statuses for those are P6 in #2. Only the new guard and auth responses use `401`, `403`, `405`, `409`, `411`, `413` and `429`.
+- Failure statuses of the handlers changed in #32 (P6 of #2): invalid requests are `400`, a package that is not installed or an intent nobody handles is `404`, a device failure or an unexpected error is `500`, a known path with the wrong method is `405` with `Allow`, and an install or uninstall dialog is `202`. The body shape `{"success", "message"}` is unchanged. The guard and auth responses keep `401`, `403`, `405`, `409`, `411`, `413` and `429`. See [http-api.md](./http-api.md).
 
 ## Backup
 
@@ -132,14 +132,14 @@ Only the security-relevant parts changed:
 - Inline `onclick` handlers were replaced with `addEventListener`.
 - A login page was added.
 
-The look and layout are unchanged. Separating the routing, validation and asset code is P6.
+The look and layout are unchanged. The routing, validation and asset code was separated in #32 (P6); see [http-api.md](./http-api.md).
 
 ## Upgrade path for clients
 
 - **Browsers:** open `http://<device-ip>:9091`, enter the code shown on the device, and stay logged in for a year or until the code is regenerated.
 - **Home Assistant and scripts:** add `X-Access-Code: <code>` to every `rest_command`, or use a session cookie. Each device has its own code. Use the device's IP address, not a hostname.
 - **Uninstall and upload automations:** these stop working until remote install/uninstall is turned on on that device.
-- **Error checking:** request bodies and success response shapes are unchanged. Clients that only checked `success` must also treat `401`, `403` and `429` as failures.
+- **Error checking:** request shapes are unchanged. Clients must treat `401`, `403` and `429` as failures, and since #32 also `400`, `404`, `405` and `500`. A `202` means a dialog is open on the device, not that the app was installed or removed.
 
 ## Differences from adb-auto-enable
 

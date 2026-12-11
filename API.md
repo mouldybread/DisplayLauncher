@@ -41,17 +41,20 @@ These checks run before the code is checked and before any request body is read:
 
 | Status | Meaning |
 |---|---|
-| `200` | The request was handled. For `POST` endpoints, check the `success` field; ordinary failures such as an unknown package still return `200` with `"success": false`. |
+| `200` | The action ran. |
+| `202` | The device opened an install or uninstall dialog and is waiting for someone to confirm it on the screen. The body has `"success": true` and `"status": "confirmation_requested"`. Nothing has been installed or removed yet. |
+| `400` | The request is invalid: the body is not a JSON object, `packageName` is missing or not a string, `action` or `data` is not a string, an extra is an array, an object or `null`, or the upload has no file. |
 | `401` | The code is missing or wrong, or the session has ended. |
 | `403` | Unrecognized `Host`, cross-origin `POST`, or a package operation while **Remote install** is off. |
-| `404` | Unknown path, or a known path with the wrong method. |
-| `405` | Method other than `GET`, `HEAD` or `POST`. |
+| `404` | The package is not installed (or not visible to the launcher), has nothing to launch, or no activity in it handles the intent. Also an unknown path. |
+| `405` | A known path with the wrong method (the `Allow` header lists the right ones), or a method other than `GET`, `HEAD` or `POST`. |
 | `409` | Another APK upload is already running. |
 | `411` | APK upload without `Content-Length`. |
 | `413` | Body or upload too large. |
 | `429` | Too many wrong codes. Wait for the number of seconds in `Retry-After`. |
+| `500` | The device could not carry out the action, or the server hit an unexpected error. |
 
-Error responses use the same JSON shape: `{"success": false, "message": "..."}`. Messages never include the code, tokens or internal error details; unexpected errors return `"Internal error. Check the device log."`.
+Every `POST` response keeps the same JSON shape: `{"success": true or false, "message": "..."}`. A `202` adds `"status": "confirmation_requested"`. Messages never include the code, tokens or internal error details; unexpected errors return `"Internal error. Check the device log."`. An unknown path returns the plain text `Not Found`.
 
 ## Migrating from 0.3.x
 
@@ -60,9 +63,11 @@ Versions before this change had no authentication. After upgrading, the web serv
 1. Read the code from the settings overlay on the device.
 2. Add `X-Access-Code: <code>` to every script and Home Assistant `rest_command` (see [HomeAssistant.md](./HomeAssistant.md)). Use a separate code per device.
 3. Address the device by IP address, not hostname.
-4. Treat `401`, `403` and `429` as failures in addition to `"success": false`.
+4. Check the HTTP status, not only `"success"`: failures now return `4xx` or `5xx` (see Status Codes). A client that only read the body is unaffected.
 5. Remote APK upload and uninstall are now off by default. Turn on **Remote install** in the settings overlay if you use them.
 6. Browser pages on other origins can no longer call the API directly. Use the built-in web interface or call the API from a server or script.
+7. Do not treat `202` as "done". Install and uninstall only open a dialog on the device.
+8. A `launch-intent` request with `data` and no `action` is now a `VIEW` intent. Before, the data was dropped and the app's main screen opened.
 
 ---
 
@@ -152,7 +157,7 @@ X-Access-Code: 123456
 
 **Status Codes:**
 - `200 OK` - Success
-- `401`, `429` - see [Status Codes](#status-codes)
+- `401`, `405`, `429`, `500` - see [Status Codes](#status-codes)
 
 ---
 
@@ -183,15 +188,18 @@ Content-Type: application/json
 ```
 
 **Status Codes:**
-- `200 OK` - Success or failure (check `success` field)
-- `401`, `403`, `413`, `429` - see [Status Codes](#status-codes)
+- `200 OK` - The app was launched
+- `400` - Invalid JSON, or `packageName` is missing, empty or not a string
+- `404` - The app is not installed or has nothing to launch
+- `500` - The device failed to start the app
+- `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
 
-**Error Response:**
+**Error Response (`404`):**
 
 ```json
 {
   "success": false,
-  "message": "Failed to launch app"
+  "message": "App not found or it has nothing to launch"
 }
 ```
 
@@ -244,12 +252,12 @@ Content-Type: application/json
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `packageName` | string | Yes | Target app package name |
-| `action` | string | No | Android intent action (default: `android.intent.action.MAIN`) |
-| `data` | string | No | Intent data URI (e.g., YouTube video ID, URL, deep link) |
+| `action` | string | No | Android intent action. Blank counts as omitted. When omitted: `android.intent.action.VIEW` if `data` is set, otherwise the app's main entry (same as `android.intent.action.MAIN`) |
+| `data` | string | No | Intent data URI (e.g., YouTube video ID, URL, deep link). Blank counts as omitted |
 | `extra_string` | string | No | Comma-separated key:value pairs for intent extras |
-| `extra_*` | string | No | Individual intent extras (e.g., `extra_camera_name`) |
+| `extra_*` | string, number or boolean | No | Individual intent extras (e.g., `extra_camera_name`). Keeps its JSON type |
 
-While **Remote install** is off, this endpoint refuses with `403` any intent whose action is `android.intent.action.DELETE`, `android.intent.action.UNINSTALL_PACKAGE` or `android.intent.action.INSTALL_PACKAGE`, and any intent aimed at the system package installer.
+While **Remote install** is off, this endpoint refuses with `403` any intent whose action is `android.intent.action.DELETE`, `android.intent.action.UNINSTALL_PACKAGE` or `android.intent.action.INSTALL_PACKAGE`, and any intent aimed at the system package installer. While it is on, those intents answer `202` because they only open a dialog.
 
 **Intent Extras Format:**
 
@@ -265,6 +273,8 @@ There are two ways to pass intent extras:
 "extra_key1": "value1",
 "extra_key2": "value2"
 ```
+
+See [Intent Extras Reference](#intent-extras-reference) for how values are typed.
 
 **Response:**
 
@@ -301,8 +311,12 @@ There are two ways to pass intent extras:
 | Launch app with single parameter | `{"packageName":"com.example.app","extra_mode":"fullscreen"}` |
 
 **Status Codes:**
-- `200 OK` - Success or failure (check `success` field)
-- `401`, `403`, `413`, `429` - see [Status Codes](#status-codes)
+- `200 OK` - The intent was started
+- `202` - A package-operation intent opened a dialog on the device; it needs confirming there
+- `400` - Invalid JSON, a missing or non-string `packageName`, a non-string `action`, `data` or `extra_string`, or an extra that is an array, an object, `null` or a number that does not fit
+- `404` - The app is not installed or has nothing to launch, or no activity in it handles the intent
+- `500` - The device failed to start the intent
+- `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
 
 ---
 
@@ -323,12 +337,13 @@ Content-Type: application/json
 }
 ```
 
-**Response:**
+**Response (`202`):**
 
 ```json
 {
   "success": true,
-  "message": "Uninstall dialog opened"
+  "status": "confirmation_requested",
+  "message": "Uninstall dialog opened on the device. Confirm it there."
 }
 ```
 
@@ -336,12 +351,15 @@ Content-Type: application/json
 - The uninstall dialog appears **on the device screen**
 - User must manually confirm uninstallation
 - This is an Android security requirement
+- `202` means the dialog is open. The server cannot see whether the user confirms, so read `GET /api/apps` again if you need to know
 
 **Status Codes:**
-- `200 OK` - Success or failure (check `success` field)
-- `401`, `403`, `413`, `429` - see [Status Codes](#status-codes)
+- `202` - The dialog was opened
+- `400` - Invalid JSON, or `packageName` is missing, empty or not a string
+- `500` - The device could not open the dialog
+- `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
 
-**Error Response:**
+**Error Response (`400`):**
 
 ```json
 {
@@ -378,27 +396,31 @@ Content-Type: application/vnd.android.package-archive
 curl -X POST http://192.168.1.100:9091/api/upload-apk -H 'X-Access-Code: 123456' -F "file=@/path/to/app.apk"
 ```
 
-**Response:**
+**Response (`202`):**
 
 ```json
 {
   "success": true,
-  "message": "Install dialog opened for uploaded APK"
+  "status": "confirmation_requested",
+  "message": "Install dialog opened on the device for the uploaded APK. Confirm it there."
 }
 ```
 
 **Important Notes:**
 - The install dialog appears **on the device screen**
 - User must manually confirm installation
+- `202` means the dialog is open, not that the app is installed
 - The uploaded file is saved under a name chosen by the device, and staged APKs are deleted after 10 minutes
 - The APK may be up to 200 MiB; larger uploads get `413`
 - One upload runs at a time; a second gets `409`
 
 **Status Codes:**
-- `200 OK` - Success or failure (check `success` field)
-- `401`, `403`, `409`, `411`, `413`, `429` - see [Status Codes](#status-codes)
+- `202` - The dialog was opened
+- `400` - The request has no file part
+- `500` - The device could not open the dialog
+- `401`, `403`, `405`, `409`, `411`, `413`, `429` - see [Status Codes](#status-codes)
 
-**Error Response:**
+**Error Response (`400`):**
 
 ```json
 {
@@ -518,17 +540,17 @@ response = session.post(
 )
 print(response.json())
 
-# Uninstall app
+# Uninstall app (202 means the dialog is open on the device)
 response = session.post(
     f"{BASE_URL}/api/uninstall", json={"packageName": "com.example.app"}
 )
-print(response.json())
+print(response.status_code, response.json())
 
 # Upload APK
 with open("app.apk", "rb") as f:
     files = {"file": f}
     response = session.post(f"{BASE_URL}/api/upload-apk", files=files)
-    print(response.json())
+    print(response.status_code, response.json())
 ```
 
 ### JavaScript (Node.js 18+)
@@ -595,7 +617,7 @@ fetch(`${BASE_URL}/api/launch-intent`, {
 .then(r => r.json())
 .then(data => console.log(data));
 
-// Uninstall app
+// Uninstall app (202 means the dialog is open on the device)
 fetch(`${BASE_URL}/api/uninstall`, {
   method: 'POST',
   headers: { ...AUTH, 'Content-Type': 'application/json' },
@@ -632,7 +654,7 @@ data:
 
 ## Error Handling
 
-All endpoints return JSON with a `success` boolean field (except the `GET /api/apps` and `GET /api/settings` success responses). Check the HTTP status first, then this field.
+All endpoints return JSON with a `success` boolean field (except the `GET /api/apps` and `GET /api/settings` success responses, and the plain text `Not Found` for an unknown path). Check the HTTP status first, then this field.
 
 **Common Errors:**
 
@@ -641,10 +663,15 @@ All endpoints return JSON with a `success` boolean field (except the `GET /api/a
 | `401` Access code required / Wrong access code | No `X-Access-Code` header, wrong code, or the session ended | Send the code shown on the device; after **New code**, update every client |
 | `403` Unrecognized Host header | The device was addressed by hostname | Use the device's IP address |
 | `403` Remote install/uninstall is turned off | Upload, uninstall or an installer intent while **Remote install** is off | Turn on **Remote install** on the device |
+| `405` Method not allowed | A known path called with the wrong method | Use the method in the `Allow` header |
 | `429` Too many wrong codes | Lockout after wrong codes | Wait `Retry-After` seconds, then use the right code |
-| `Package name is required` | Missing `packageName` in request | Include `packageName` field |
-| `Failed to launch app` | App doesn't exist or can't be launched | Verify package name is correct |
-| `No file uploaded` | Missing file in upload | Include file in multipart form data |
+| `400` Package name is required | Missing or empty `packageName` in request | Include `packageName` field |
+| `400` ... must be a string | `packageName`, `action`, `data` or `extra_string` has another type | Send a JSON string |
+| `400` extra_... must be a string, number or boolean | An extra is an array, an object or `null` | Send a string, number or boolean |
+| `404` App not found or it has nothing to launch | The package is not installed, or has no launcher activity | Verify the package name; check `GET /api/apps` |
+| `404` App or matching activity not found | No activity in the app handles the intent | Check the action and data the app supports |
+| `500` Failed to launch app | The device failed to start the app | Check the device log |
+| `400` No file uploaded | Missing file in upload | Include file in multipart form data |
 | Intent extras not working | Malformed `extra_string` or unsupported by target app | Verify format: `key:value,key2:value2` |
 
 ---
@@ -657,3 +684,24 @@ All endpoints return JSON with a `success` boolean field (except the `GET /api/a
 
 ```text
 key1:value1,key2:value2,key3:value3
+```
+
+Each pair is split at its first colon, so a value can contain colons. Pairs without a colon are ignored. Keys and values are trimmed.
+
+**Individual Parameters:** every field named `extra_<key>` becomes an extra named `<key>`. An individual parameter overrides a comma-separated pair with the same key.
+
+### Value Types
+
+| Where | Value | Type sent to the app |
+|---|---|---|
+| `extra_string` | `true` or `false` (any case) | Boolean |
+| `extra_string` | A canonical integer such as `30` or `-4` | Int, or Long if it does not fit an Int |
+| `extra_string` | A canonical decimal such as `1.5` | Double |
+| `extra_string` | Anything else, such as `007`, `1e3`, `NaN`, `.5` or `0x10` | String |
+| `extra_*` | A JSON string | String, even if it looks like a number: `"007"` stays `"007"` |
+| `extra_*` | A JSON boolean | Boolean |
+| `extra_*` | A JSON whole number | Int, or Long if it does not fit an Int |
+| `extra_*` | A JSON number with a fraction or an exponent | Double |
+| `extra_*` | An array, an object or `null` | Refused with `400` |
+
+To send a value as text when it looks like a number, use an individual parameter with a JSON string. A whole number too large for a Long, or a number that is not finite, is refused with `400`.

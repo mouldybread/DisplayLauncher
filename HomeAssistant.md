@@ -46,6 +46,9 @@ Earlier versions had no authentication. After upgrading Display Launcher:
 2. Make sure every `device_ip` is an IP address, not a hostname.
 3. Reload REST commands. A failed call now shows HTTP `401` (missing or wrong code), `403` (hostname or a turned-off feature) or `429` (locked out after wrong codes) in the Home Assistant log.
 4. If you use `display_launcher_uninstall_app`, turn on **Remote install** in the device's settings overlay; it is off by default.
+5. Expect an HTTP error status where a failed launch used to return `200` with `"success": false`. Launching an app that is not installed, or an intent no activity handles, is now `404`; a bad request is `400`; a device failure is `500`.
+6. A successful uninstall request returns `202`: the dialog is open on the device and someone has to confirm it there.
+7. A `display_launcher_launch_intent` call that sets `data` and leaves `action` empty is now a `VIEW` intent. The default payload below sends `android.intent.action.MAIN`, so it still opens the app's main screen.
 
 
 
@@ -390,6 +393,8 @@ automation:
 
 The `extra_string` field accepts comma-separated key-value pairs formatted as `key1:value1,key2:value2`.
 
+Values that look like canonical numbers or booleans are sent to the app as numbers or booleans: `timeout:30` is the number 30, `muted:true` is a boolean. Text such as `007` or `1e3` stays text. To send a number-looking value as text, use an individual `extra_<key>` JSON string instead. The full rules are in the [API Reference](./API.md#intent-extras-reference).
+
 ```yaml
 script:
   launch_app_multi_extras:
@@ -425,6 +430,12 @@ script:
    - `403` with "Unrecognized Host header": the URL uses a hostname. Use the device's IP address.
    - `403` with "Remote install/uninstall is turned off": turn on **Remote install** on the device.
    - `429`: too many wrong codes. Wait the number of seconds in `Retry-After`, then fix the code.
+   - `400`: the request body is not valid. The `message` in the response says which field.
+   - `404` with "App not found": the package is not installed on that device, or has no launcher activity. Check the package name against `GET /api/apps`.
+   - `404` with "matching activity": the app has no activity for that action and data.
+   - `405`: the call used the wrong method. Every `display_launcher_*` command is a `POST`.
+   - `500`: the device could not start the app. Check the device log.
+   - `202` on `display_launcher_uninstall_app` is normal. The dialog is open on the device and someone has to confirm it there.
 
 2. **Enable Home Assistant Debug Logging**:
    Add to `configuration.yaml` to inspect outgoing HTTP request payloads:
