@@ -587,7 +587,7 @@ class MainActivity : ComponentActivity() {
                             .align(Alignment.BottomCenter)
                             .padding(24.dp)
                             .background(OverlayPalette.MessageFill, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     )
                 }
             }
