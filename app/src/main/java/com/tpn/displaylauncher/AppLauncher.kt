@@ -1,7 +1,9 @@
 package com.tpn.displaylauncher
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.net.toUri
 import java.io.File
 
@@ -11,6 +13,10 @@ data class AppInfo(
 )
 
 class AppLauncher(val context: Context) : LauncherActions {
+
+    private companion object {
+        const val TAG = "AppLauncher"
+    }
 
     override val apkDir: File
         get() = File(context.cacheDir, "apk")
@@ -40,74 +46,63 @@ class AppLauncher(val context: Context) : LauncherActions {
             .sortedBy { it.name.lowercase() }
     }
 
-    override fun launchApp(packageName: String): Boolean {
+    override fun launchApp(packageName: String): ActionResult {
         return try {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName)
-            if (intent != null) {
+            if (intent == null) {
+                ActionResult.NotFound
+            } else {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
-                true
-            } else {
-                false
+                ActionResult.Done
             }
+        } catch (e: ActivityNotFoundException) {
+            ActionResult.NotFound
         } catch (e: Exception) {
-            false
+            Log.e(TAG, "Failed to launch app (${e.javaClass.simpleName})")
+            ActionResult.Failed
         }
     }
 
+    /**
+     * [action] null means the app's main entry. [ApiRequests] turns data with no action into
+     * ACTION_VIEW before this is called, so data is never dropped.
+     */
     override fun launchAppWithIntent(
         packageName: String,
         action: String?,
         data: String?,
         extras: Map<String, Any>?
-    ): Boolean {
+    ): ActionResult {
         return try {
-            val intent = if (action != null) {
-                Intent(action).apply {
-                    if (!data.isNullOrEmpty()) {
-                        setData(data.toUri())
-                        setPackage(packageName)
-                    } else {
-                        // For MAIN action without data, target the launcher activity directly
-                        if (action == Intent.ACTION_MAIN) {
-                            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-                            if (launchIntent != null) {
-                                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                // Add intent extras with native type matching
-                                extras?.forEach { (key, value) ->
-                                    putIntentExtra(launchIntent, key, value)
-                                }
-                                context.startActivity(launchIntent)
-                                return true
-                            }
-                        }
-                        setPackage(packageName)
-                    }
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-                    extras?.forEach { (key, value) ->
-                        putIntentExtra(this, key, value)
-                    }
-                }
+            val packageManager = context.packageManager
+            val uri = data?.takeIf { it.isNotEmpty() }
+            val intent: Intent? = if (action == null) {
+                packageManager.getLaunchIntentForPackage(packageName)
+            } else if (uri != null) {
+                Intent(action).setData(uri.toUri()).setPackage(packageName)
+            } else if (action == Intent.ACTION_MAIN) {
+                // MAIN without data targets the launcher activity directly
+                packageManager.getLaunchIntentForPackage(packageName)
             } else {
-                context.packageManager.getLaunchIntentForPackage(packageName)?.apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-
-                    extras?.forEach { (key, value) ->
-                        putIntentExtra(this, key, value)
-                    }
-                }
+                Intent(action).setPackage(packageName)
             }
 
-            if (intent != null) {
+            if (intent == null) {
+                ActionResult.NotFound
+            } else {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                extras?.forEach { (key, value) ->
+                    putIntentExtra(intent, key, value)
+                }
                 context.startActivity(intent)
-                true
-            } else {
-                false
+                ActionResult.Done
             }
+        } catch (e: ActivityNotFoundException) {
+            ActionResult.NotFound
         } catch (e: Exception) {
-            android.util.Log.e("AppLauncher", "Failed to launch with intent (${e.javaClass.simpleName})")
-            false
+            Log.e(TAG, "Failed to launch with intent (${e.javaClass.simpleName})")
+            ActionResult.Failed
         }
     }
 
@@ -124,36 +119,36 @@ class AppLauncher(val context: Context) : LauncherActions {
         }
     }
 
-    override fun uninstallApp(packageName: String): Boolean {
+    override fun uninstallApp(packageName: String): ActionResult {
         return try {
             val intent = Intent(context, UninstallActivity::class.java).apply {
                 putExtra("packageName", packageName)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            true
+            ActionResult.ConfirmationRequested
         } catch (e: Exception) {
-            android.util.Log.e("DisplayLauncher", "Uninstall error: ${e.message}")
-            false
+            Log.e(TAG, "Uninstall error (${e.javaClass.simpleName})")
+            ActionResult.Failed
         }
     }
 
-    override fun installApkFromFile(apkFile: File): Boolean {
+    override fun installApkFromFile(apkFile: File): ActionResult {
         return try {
             val intent = Intent(context, InstallActivity::class.java).apply {
                 putExtra("apkPath", apkFile.absolutePath)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            true
+            ActionResult.ConfirmationRequested
         } catch (e: Exception) {
-            android.util.Log.e("DisplayLauncher", "Install error: ${e.message}")
+            Log.e(TAG, "Install error (${e.javaClass.simpleName})")
             try {
                 apkFile.delete()
             } catch (e: Exception) {
                 // Ignore
             }
-            false
+            ActionResult.Failed
         }
     }
 
@@ -190,7 +185,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 pm.queryIntentActivities(probe, 0).forEach { result.add(it.activityInfo.packageName) }
             }
         } catch (e: Exception) {
-            android.util.Log.w("AppLauncher", "Could not resolve installer packages (${e.javaClass.simpleName})")
+            Log.w(TAG, "Could not resolve installer packages (${e.javaClass.simpleName})")
         }
         return result
     }

@@ -5,7 +5,9 @@ Run by scripts/ci/smoke-test.sh, which sets CODE (the access code), BASE (for ex
 http://127.0.0.1:9091) and PKG (the app's package name). The REST commands are parsed out of
 the documentation, rendered with the same placeholders Home Assistant would fill in, and sent
 to the device, so a change to the docs or to the server that breaks the documented requests
-fails CI. Standard library only. Prints PASS/FAIL/WARN lines; exits 1 if any check failed.
+fails CI. A request is accepted when the server understood it: the examples that target apps
+which are not installed on the emulator get 404, not 400 or 405. Standard library only. Prints
+PASS/FAIL/WARN lines; exits 1 if any check failed.
 """
 import http.client
 import json
@@ -38,6 +40,13 @@ def check(label, condition, detail=""):
         ok(label)
     else:
         bad(f"{label} {detail}".strip())
+
+
+def has_success_field(text):
+    try:
+        return "success" in json.loads(text)
+    except ValueError:
+        return False
 
 
 def parse_body(body):
@@ -163,6 +172,8 @@ for document, text in (("HomeAssistant.md", home_assistant), ("API.md", api_doc)
 
 
 def replay(label, name, extra_values, expected_status=200, expected_text=None):
+    """Sends the documented request. expected_status may be one status or a tuple of them."""
+    allowed = expected_status if isinstance(expected_status, tuple) else (expected_status,)
     command = commands[name]
     values = dict(VALUES, **extra_values)
     try:
@@ -174,15 +185,12 @@ def replay(label, name, extra_values, expected_status=200, expected_text=None):
     url = urlsplit(render(command["url"], values))
     headers = {"Content-Type": command["content_type"], command["header"]: CODE}
     status, _, text = request(command["method"], url.path, payload, headers)
-    good = status == expected_status
-    if good and expected_status == 200:
-        try:
-            good = "success" in json.loads(text)
-        except ValueError:
-            good = False
+    good = status in allowed
+    if good and status in (200, 404):
+        good = has_success_field(text)
     if good and expected_text:
         good = expected_text in text.lower()
-    check(f"{label} (HTTP {status})", good, f"(expected HTTP {expected_status})")
+    check(f"{label} (HTTP {status})", good, f"(expected HTTP {' or '.join(str(s) for s in allowed)})")
     return body
 
 
@@ -194,15 +202,19 @@ check("launch_intent defaults to the MAIN action with empty data and extras",
       body == {"packageName": PKG, "action": "android.intent.action.MAIN", "data": "",
                "extra_string": ""}, f"(rendered {body})")
 
+# The apps in the next two examples are not installed on the emulator, so the server answers 404.
+# What matters is that the request was understood: 400, 401, 403 and 405 still fail the check.
 body = replay("launch_intent YouTube VIEW example", "display_launcher_launch_intent",
               {"package_name": "com.google.android.youtube",
-               "action": "android.intent.action.VIEW", "data": "vnd.youtube://dQw4w9WgXcQ"})
+               "action": "android.intent.action.VIEW", "data": "vnd.youtube://dQw4w9WgXcQ"},
+              expected_status=(200, 404))
 check("YouTube example sends the video URI",
       bool(body) and body.get("data") == "vnd.youtube://dQw4w9WgXcQ", f"(rendered {body})")
 
 body = replay("launch_intent camera extra example", "display_launcher_launch_intent",
               {"package_name": "com.tpn.streamviewer", "action": "android.intent.action.MAIN",
-               "data": "", "extra_string": "camera_name:FRONTDOOR"})
+               "data": "", "extra_string": "camera_name:FRONTDOOR"},
+              expected_status=(200, 404))
 check("camera example sends extra_string",
       bool(body) and body.get("extra_string") == "camera_name:FRONTDOOR", f"(rendered {body})")
 
@@ -219,14 +231,35 @@ for example in API_EXAMPLES:
     check(f"API.md still contains the example body ...{short}", example in api_doc)
     status, _, text = request("POST", "/api/launch-intent", example,
                               {"Content-Type": "application/json", "X-Access-Code": CODE})
-    try:
-        valid = status == 200 and "success" in json.loads(text)
-    except ValueError:
-        valid = False
+    valid = status in (200, 404) and has_success_field(text)
     check(f"API.md launch-intent example is accepted (HTTP {status})", valid)
 
 status, _, text = request("GET", "/api/apps", headers={"X-Access-Code": CODE, "Host": "tv.lan:9091"})
 check(f"a hostname is refused with the documented message (HTTP {status})",
       status == 403 and "unrecognized host" in text.lower())
+
+# Statuses from #32: failures are no longer 200 with success:false.
+JSON_HEADERS = {"Content-Type": "application/json", "X-Access-Code": CODE}
+
+status, _, text = request("POST", "/api/launch", '{"packageName":""}', JSON_HEADERS)
+check(f"launch without a package name is a 400 (HTTP {status})", status == 400 and has_success_field(text))
+
+status, _, text = request("POST", "/api/launch", '{"packageName":"com.example.not.installed"}', JSON_HEADERS)
+check(f"launch of an app that is not installed is a 404 (HTTP {status})", status == 404 and has_success_field(text))
+
+status, _, text = request("POST", "/api/launch-intent",
+                          json.dumps({"packageName": PKG, "extra_list": [1]}), JSON_HEADERS)
+check(f"launch-intent with an array extra is a 400 (HTTP {status})", status == 400 and has_success_field(text))
+
+# This app has no activity for https links. Data with no action is a VIEW intent, so it fails with
+# 404; before #32 the data was dropped and the app's main screen opened with 200.
+status, _, text = request("POST", "/api/launch-intent",
+                          json.dumps({"packageName": PKG, "data": "https://example.com"}), JSON_HEADERS)
+check(f"launch-intent with data and no action is a VIEW, not a silent launch (HTTP {status})",
+      status == 404 and has_success_field(text))
+
+status, response_headers, _ = request("GET", "/api/launch", headers={"X-Access-Code": CODE})
+check(f"GET on a POST route is a 405 with Allow: POST (HTTP {status})",
+      status == 405 and response_headers.get("allow") == "POST")
 
 sys.exit(1 if failures else 0)

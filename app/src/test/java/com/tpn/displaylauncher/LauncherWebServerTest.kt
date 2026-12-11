@@ -25,16 +25,25 @@ import java.security.SecureRandom
 
 class LauncherWebServerTest {
 
+    data class IntentCall(val packageName: String, val action: String?, val data: String?, val extras: Map<String, Any>?)
+
     class FakeLauncher(override val apkDir: File) : LauncherActions {
         val calls = mutableListOf<String>()
+        val intents = mutableListOf<IntentCall>()
         val installed = mutableListOf<File>()
+        var launchResult: ActionResult = ActionResult.Done
+        var intentResult: ActionResult = ActionResult.Done
+        var uninstallResult: ActionResult = ActionResult.ConfirmationRequested
+        var installResult: ActionResult = ActionResult.ConfirmationRequested
         override fun getInstalledApps() = listOf(AppInfo("Kodi", "org.xbmc.kodi"))
-        override fun launchApp(packageName: String): Boolean { calls += "launch:$packageName"; return true }
-        override fun launchAppWithIntent(packageName: String, action: String?, data: String?, extras: Map<String, Any>?): Boolean {
-            calls += "intent:$packageName:$action"; return true
+        override fun launchApp(packageName: String): ActionResult { calls += "launch:$packageName"; return launchResult }
+        override fun launchAppWithIntent(packageName: String, action: String?, data: String?, extras: Map<String, Any>?): ActionResult {
+            calls += "intent:$packageName:$action"
+            intents += IntentCall(packageName, action, data, extras)
+            return intentResult
         }
-        override fun uninstallApp(packageName: String): Boolean { calls += "uninstall:$packageName"; return true }
-        override fun installApkFromFile(apkFile: File): Boolean { calls += "install"; installed += apkFile; return true }
+        override fun uninstallApp(packageName: String): ActionResult { calls += "uninstall:$packageName"; return uninstallResult }
+        override fun installApkFromFile(apkFile: File): ActionResult { calls += "install"; installed += apkFile; return installResult }
         override fun installerPackages() = setOf("com.vendor.installer")
         override fun cleanupOldApks() {}
     }
@@ -345,21 +354,21 @@ class LauncherWebServerTest {
 
         packageOps = true
         for (payload in refused) {
-            assertEquals(payload, Response.Status.OK, server.serve(post("/api/launch-intent", payload, withCode())).status)
+            assertEquals(payload, Response.Status.ACCEPTED, server.serve(post("/api/launch-intent", payload, withCode())).status)
         }
-        assertEquals(Response.Status.OK, server.serve(post("/api/uninstall", "{\"packageName\":\"a\"}", withCode())).status)
+        assertEquals(Response.Status.ACCEPTED, server.serve(post("/api/uninstall", "{\"packageName\":\"a\"}", withCode())).status)
         assertTrue(launcher.calls.contains("uninstall:a"))
     }
 
     // ---- Errors and headers --------------------------------------------------------------
 
     @Test
-    fun existingErrorsKeep200AndLeakNothing() {
+    fun errorsHaveMeaningfulStatusesAndLeakNothing() {
         val bad = server.serve(post("/api/launch", "{not json", withCode()))
-        assertEquals(Response.Status.OK, bad.status)
+        assertEquals(Response.Status.BAD_REQUEST, bad.status)
         assertEquals("Invalid JSON body", json(bad).get("message").asString)
         val noPackage = server.serve(post("/api/launch", "{}", withCode()))
-        assertEquals(Response.Status.OK, noPackage.status)
+        assertEquals(Response.Status.BAD_REQUEST, noPackage.status)
         assertFalse(json(noPackage).get("success").asBoolean)
 
         val throwing = LauncherWebServer(
@@ -368,6 +377,7 @@ class LauncherWebServerTest {
             }, access, { false }, { "x" }, tmp, allowedHosts = { listOf("192.168.1.20") },
         )
         val error = throwing.serve(FakeSession(Method.GET, "/api/apps", withCode()))
+        assertEquals(Response.Status.INTERNAL_ERROR, error.status)
         val text = body(error)
         assertFalse(text.contains("secret"))
         assertTrue(text.contains("Internal error. Check the device log."))
@@ -402,6 +412,129 @@ class LauncherWebServerTest {
         }
     }
 
+    // ---- Statuses and results (#32) ------------------------------------------------------
+
+    @Test
+    fun launchStatusesFollowTheResult() {
+        fun launch() = server.serve(post("/api/launch", "{\"packageName\":\"a.b\"}", withCode()))
+        assertEquals(Response.Status.OK, launch().status)
+
+        launcher.launchResult = ActionResult.NotFound
+        val missing = launch()
+        assertEquals(Response.Status.NOT_FOUND, missing.status)
+        assertFalse(json(missing).get("success").asBoolean)
+
+        launcher.launchResult = ActionResult.Failed
+        assertEquals(Response.Status.INTERNAL_ERROR, launch().status)
+    }
+
+    @Test
+    fun badRequestsGet400AndReachNothing() {
+        packageOps = true
+        val launchBodies = listOf("{not json", "[1]", "{}", "{\"packageName\":5}", "{\"packageName\":[\"a\"]}")
+        for (payload in launchBodies) {
+            assertEquals(payload, Response.Status.BAD_REQUEST, server.serve(post("/api/launch", payload, withCode())).status)
+        }
+        val intentBodies = listOf(
+            "{\"packageName\":\"a\",\"extra_list\":[1]}",
+            "{\"packageName\":\"a\",\"extra_nothing\":null}",
+            "{\"packageName\":\"a\",\"action\":5}",
+            "{\"packageName\":\"a\",\"extra_string\":5}",
+        )
+        for (payload in intentBodies) {
+            assertEquals(payload, Response.Status.BAD_REQUEST, server.serve(post("/api/launch-intent", payload, withCode())).status)
+        }
+        assertEquals(Response.Status.BAD_REQUEST, server.serve(post("/api/uninstall", "{}", withCode())).status)
+        assertTrue(launcher.calls.isEmpty())
+    }
+
+    @Test
+    fun launchIntentPassesTheResolvedIntent() {
+        fun send(payload: String) = server.serve(post("/api/launch-intent", payload, withCode()))
+        send("{\"packageName\":\"a.b\",\"data\":\"https://x\"}")
+        send(
+            "{\"packageName\":\"a.b\",\"action\":\"android.intent.action.MAIN\",\"data\":\"\"," +
+                "\"extra_string\":\"camera_name:FRONTDOOR,timeout:30\"}"
+        )
+        send("{\"packageName\":\"a.b\"}")
+
+        val (viewed, main, plain) = launcher.intents
+        assertEquals(IntentCall("a.b", "android.intent.action.VIEW", "https://x", emptyMap()), viewed)
+        assertEquals(
+            IntentCall("a.b", "android.intent.action.MAIN", null, mapOf("camera_name" to "FRONTDOOR", "timeout" to 30)),
+            main
+        )
+        assertEquals(IntentCall("a.b", null, null, emptyMap()), plain)
+    }
+
+    @Test
+    fun launchIntentStatusesFollowTheResult() {
+        fun send() = server.serve(post("/api/launch-intent", "{\"packageName\":\"a.b\"}", withCode()))
+        assertEquals(Response.Status.OK, send().status)
+        launcher.intentResult = ActionResult.NotFound
+        assertEquals(Response.Status.NOT_FOUND, send().status)
+        launcher.intentResult = ActionResult.Failed
+        assertEquals(Response.Status.INTERNAL_ERROR, send().status)
+    }
+
+    @Test
+    fun dialogRequestsAreAcceptedNotCompleted() {
+        packageOps = true
+        val uninstall = server.serve(post("/api/uninstall", "{\"packageName\":\"a\"}", withCode()))
+        assertEquals(Response.Status.ACCEPTED, uninstall.status)
+        val uninstallBody = json(uninstall)
+        assertTrue(uninstallBody.get("success").asBoolean)
+        assertEquals("confirmation_requested", uninstallBody.get("status").asString)
+
+        val delete = server.serve(
+            post("/api/launch-intent", "{\"packageName\":\"a.b\",\"action\":\"android.intent.action.DELETE\",\"data\":\"package:a.b\"}", withCode())
+        )
+        assertEquals(Response.Status.ACCEPTED, delete.status)
+        assertEquals("confirmation_requested", json(delete).get("status").asString)
+
+        val view = server.serve(
+            post("/api/launch-intent", "{\"packageName\":\"a.b\",\"action\":\"android.intent.action.VIEW\",\"data\":\"https://x\"}", withCode())
+        )
+        assertEquals(Response.Status.OK, view.status)
+        assertNull(json(view).get("status"))
+
+        launcher.uninstallResult = ActionResult.Failed
+        assertEquals(Response.Status.INTERNAL_ERROR, server.serve(post("/api/uninstall", "{\"packageName\":\"a\"}", withCode())).status)
+    }
+
+    @Test
+    fun uploadWithoutAFilePartGets400() {
+        packageOps = true
+        val upload = FakeSession(Method.POST, "/api/upload-apk", withCode() + mapOf("content-length" to "10"), "0123456789")
+        assertEquals(Response.Status.BAD_REQUEST, server.serve(upload).status)
+        assertTrue(upload.parsed)
+        assertTrue(launcher.installed.isEmpty())
+    }
+
+    @Test
+    fun aKnownPathWithTheWrongMethodGets405WithAllow() {
+        val getOnPost = server.serve(FakeSession(Method.GET, "/api/launch", withCode()))
+        assertEquals(Response.Status.METHOD_NOT_ALLOWED, getOnPost.status)
+        assertEquals("POST", getOnPost.getHeader("Allow"))
+
+        val postOnGet = server.serve(post("/api/apps", "", withCode()))
+        assertEquals(Response.Status.METHOD_NOT_ALLOWED, postOnGet.status)
+        assertEquals("GET, HEAD", postOnGet.getHeader("Allow"))
+
+        val postOnHealth = server.serve(post("/api/health", ""))
+        assertEquals(Response.Status.METHOD_NOT_ALLOWED, postOnHealth.status)
+        assertEquals("GET, HEAD", postOnHealth.getHeader("Allow"))
+
+        val getOnLogin = server.serve(FakeSession(Method.GET, "/api/login"))
+        assertEquals(Response.Status.METHOD_NOT_ALLOWED, getOnLogin.status)
+        assertEquals("POST", getOnLogin.getHeader("Allow"))
+
+        // Authentication still comes first, and an unknown path is still a 404.
+        assertEquals(Response.Status.UNAUTHORIZED, server.serve(FakeSession(Method.GET, "/api/launch")).status)
+        assertEquals(Response.Status.NOT_FOUND, server.serve(FakeSession(Method.GET, "/api/nothing", withCode())).status)
+        assertTrue(launcher.calls.isEmpty())
+    }
+
     // ---- Real socket: upload staging -----------------------------------------------------
 
     private fun freePort() = ServerSocket(0).use { it.localPort }
@@ -427,8 +560,9 @@ class LauncherWebServerTest {
         val head = "POST /api/upload-apk HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nX-Access-Code: $code\r\n" +
             "Content-Type: multipart/form-data; boundary=$boundary\r\nContent-Length: ${multipart.size}\r\nConnection: close\r\n\r\n"
         val reply = rawRequest(port, head.toByteArray() + multipart)
-        assertTrue(reply, reply.startsWith("HTTP/1.1 200"))
+        assertTrue(reply, reply.startsWith("HTTP/1.1 202"))
         assertTrue(reply, reply.contains("Install dialog opened"))
+        assertTrue(reply, reply.contains("confirmation_requested"))
         val staged = launcher.installed.single()
         assertEquals(File(tmp, "apk").canonicalFile, staged.parentFile.canonicalFile)
         assertTrue(staged.name.matches(Regex("uploaded_[0-9]+\\.apk")))

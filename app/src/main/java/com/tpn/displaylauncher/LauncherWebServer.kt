@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * HTTP API and web UI on port 9091. Every request passes the guard pipeline in [serve] before
  * any body is read; see docs/design/remote-auth.md. Bodies are validated by [ApiRequests], the
  * browser files come from [WebAssets], and the authenticated routes are listed in [routes].
+ * Statuses and result mapping are described in docs/design/http-api.md.
  */
 class LauncherWebServer(
     port: Int,
@@ -98,8 +99,8 @@ class LauncherWebServer(
 
         // Public routes.
         when (uri) {
-            "/api/health" -> return if (method == Method.POST) notFound() else jsonResponse(true, "Server is running")
-            "/api/login" -> return if (method == Method.POST) login(session, length) else notFound()
+            "/api/health" -> return if (method == Method.POST) methodNotAllowed("GET, HEAD") else jsonResponse(true, "Server is running")
+            "/api/login" -> return if (method == Method.POST) login(session, length) else methodNotAllowed("POST")
         }
         WebAssets.PUBLIC[uri]?.let { return asset(it) }
 
@@ -119,8 +120,9 @@ class LauncherWebServer(
             return rejected(Response.Status.FORBIDDEN, "Remote install/uninstall is turned off on the device.")
         }
 
-        // 7. Handlers. A known path with the wrong method keeps its pre-#3 404.
-        if (route == null || (method == Method.POST) != route.post) return notFound()
+        // 7. Handlers. A known path with the wrong method gets 405 with an Allow header.
+        if (route == null) return notFound()
+        if ((method == Method.POST) != route.post) return methodNotAllowed(if (route.post) "POST" else "GET, HEAD")
         return route.handler(RequestContext(session, length))
     }
 
@@ -185,44 +187,54 @@ class LauncherWebServer(
     private fun launchApp(session: IHTTPSession, length: Long?): Response {
         val request = when (val parsed = ApiRequests.launch(readBodyOrNull(session, length))) {
             is ParseResult.Ok -> parsed.value
-            is ParseResult.Invalid -> return jsonResponse(false, parsed.message)
+            is ParseResult.Invalid -> return failure(Response.Status.BAD_REQUEST, parsed.message)
         }
-        return if (actions.launchApp(request.packageName)) {
-            jsonResponse(true, "App launched successfully")
-        } else {
-            jsonResponse(false, "Failed to launch app")
-        }
+        return respond(
+            actions.launchApp(request.packageName),
+            done = "App launched successfully",
+            confirm = "Dialog opened on the device. Confirm it there.",
+            notFound = "App not found or it has nothing to launch",
+            failed = "Failed to launch app",
+        )
     }
 
     private fun launchAppWithIntent(session: IHTTPSession, length: Long?): Response {
         val request = when (val parsed = ApiRequests.launchIntent(readBodyOrNull(session, length))) {
             is ParseResult.Ok -> parsed.value
-            is ParseResult.Invalid -> return jsonResponse(false, parsed.message)
+            is ParseResult.Invalid -> return failure(Response.Status.BAD_REQUEST, parsed.message)
         }
 
-        if (!packageOpsEnabled() &&
-            IntentPolicy.isPackageOperation(request.packageName, request.action, actions.installerPackages())
-        ) {
+        val packageOperation = IntentPolicy.isPackageOperation(
+            request.packageName, request.action, actions.installerPackages()
+        )
+        if (!packageOpsEnabled() && packageOperation) {
             return rejected(Response.Status.FORBIDDEN, "Remote install/uninstall is turned off on the device.")
         }
         // Intent data and extras are deliberately not logged.
-        return if (actions.launchAppWithIntent(request.packageName, request.action, request.data, request.extras)) {
-            jsonResponse(true, "App launched successfully with intent")
-        } else {
-            jsonResponse(false, "Failed to launch app with intent")
-        }
+        var result = actions.launchAppWithIntent(request.packageName, request.action, request.data, request.extras)
+        // An install or uninstall intent only opens a dialog; the user still has to confirm it.
+        if (result == ActionResult.Done && packageOperation) result = ActionResult.ConfirmationRequested
+        return respond(
+            result,
+            done = "App launched successfully with intent",
+            confirm = "Install or uninstall dialog opened on the device. Confirm it there.",
+            notFound = "App or matching activity not found",
+            failed = "Failed to launch app with intent",
+        )
     }
 
     private fun uninstallApp(session: IHTTPSession, length: Long?): Response {
         val request = when (val parsed = ApiRequests.uninstall(readBodyOrNull(session, length))) {
             is ParseResult.Ok -> parsed.value
-            is ParseResult.Invalid -> return jsonResponse(false, parsed.message)
+            is ParseResult.Invalid -> return failure(Response.Status.BAD_REQUEST, parsed.message)
         }
-        return if (actions.uninstallApp(request.packageName)) {
-            jsonResponse(true, "Uninstall dialog opened")
-        } else {
-            jsonResponse(false, "Failed to open uninstall dialog")
-        }
+        return respond(
+            actions.uninstallApp(request.packageName),
+            done = "App uninstalled",
+            confirm = "Uninstall dialog opened on the device. Confirm it there.",
+            notFound = "App not found",
+            failed = "Failed to open uninstall dialog",
+        )
     }
 
     private fun uploadApk(session: IHTTPSession): Response {
@@ -234,7 +246,7 @@ class LauncherWebServer(
             actions.cleanupOldApks()
             val files = HashMap<String, String>()
             session.parseBody(files)
-            val tempPath = files["file"] ?: return jsonResponse(false, "No file uploaded")
+            val tempPath = files["file"] ?: return failure(Response.Status.BAD_REQUEST, "No file uploaded")
             val tempFile = File(tempPath)
             if (tempFile.length() > RequestGuard.MAX_APK_BYTES) {
                 tempFile.delete()
@@ -243,15 +255,19 @@ class LauncherWebServer(
             val apkDir = actions.apkDir
             if (!apkDir.exists()) apkDir.mkdirs()
             // The client's filename is never used.
-            apkFile = File(apkDir, "uploaded_${System.currentTimeMillis()}.apk")
-            tempFile.copyTo(apkFile, overwrite = true)
+            val staged = File(apkDir, "uploaded_${System.currentTimeMillis()}.apk")
+            apkFile = staged
+            tempFile.copyTo(staged, overwrite = true)
             tempFile.delete()
-            return if (actions.installApkFromFile(apkFile)) {
-                jsonResponse(true, "Install dialog opened for uploaded APK")
-            } else {
-                apkFile.delete()
-                jsonResponse(false, "Failed to open install dialog")
-            }
+            val result = actions.installApkFromFile(staged)
+            if (result == ActionResult.NotFound || result == ActionResult.Failed) staged.delete()
+            return respond(
+                result,
+                done = "APK installed",
+                confirm = "Install dialog opened on the device for the uploaded APK. Confirm it there.",
+                notFound = "Install dialog not found",
+                failed = "Failed to open install dialog",
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Error uploading APK (${e.javaClass.simpleName})")
             apkFile?.delete()
@@ -292,8 +308,27 @@ class LauncherWebServer(
 
     private fun asset(page: WebAssets.Asset): Response = asset(page.path, page.mime)
 
+    /** Maps what the device did to a status. A dialog request is 202: the user has not confirmed yet. */
+    private fun respond(result: ActionResult, done: String, confirm: String, notFound: String, failed: String): Response =
+        when (result) {
+            ActionResult.Done -> jsonResponse(true, done)
+            ActionResult.ConfirmationRequested -> accepted(confirm)
+            ActionResult.NotFound -> failure(Response.Status.NOT_FOUND, notFound)
+            ActionResult.Failed -> failure(Response.Status.INTERNAL_ERROR, failed)
+        }
+
     private fun jsonResponse(success: Boolean, message: String): Response =
         newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(mapOf("success" to success, "message" to message)))
+
+    private fun accepted(message: String): Response = newFixedLengthResponse(
+        Response.Status.ACCEPTED,
+        MIME_JSON,
+        gson.toJson(mapOf("success" to true, "status" to "confirmation_requested", "message" to message))
+    )
+
+    /** A failure after the body was read, so the connection can be reused. */
+    private fun failure(status: Response.IStatus, message: String): Response =
+        newFixedLengthResponse(status, MIME_JSON, gson.toJson(mapOf("success" to false, "message" to message)))
 
     private fun rejected(status: Response.IStatus, message: String): Response {
         val response = newFixedLengthResponse(status, MIME_JSON, gson.toJson(mapOf("success" to false, "message" to message)))
@@ -302,10 +337,13 @@ class LauncherWebServer(
         return response
     }
 
-    /** A known path with the wrong method keeps its pre-#3 404; statuses for those are P6. */
+    private fun methodNotAllowed(allow: String): Response =
+        rejected(Response.Status.METHOD_NOT_ALLOWED, "Method not allowed.").apply { addHeader("Allow", allow) }
+
+    /** An unknown path. */
     private fun notFound(): Response = newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
 
-    private fun internalError(): Response = jsonResponse(false, "Internal error. Check the device log.")
+    private fun internalError(): Response = failure(Response.Status.INTERNAL_ERROR, "Internal error. Check the device log.")
 
     companion object {
         private const val TAG = "LauncherWebServer"
