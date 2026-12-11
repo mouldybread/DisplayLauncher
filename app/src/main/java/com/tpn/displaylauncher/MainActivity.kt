@@ -1,7 +1,9 @@
 package com.tpn.displaylauncher
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
@@ -50,9 +52,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -94,11 +99,23 @@ class MainActivity : ComponentActivity() {
 
         // How long the failed-launch message stays up.
         const val MESSAGE_MS = 4000L
+
+        // A package change often arrives as several broadcasts; wait for them to settle.
+        const val REFRESH_DEBOUNCE_MS = 200L
     }
 
     private lateinit var appLauncher: AppLauncher
     private lateinit var settings: RemoteSettings
     private lateinit var launcherService: Intent
+
+    // Bumped on resume and on every package broadcast. The overlay re-reads the app list when it changes.
+    private var appListVersion by mutableIntStateOf(0)
+    private var packageReceiverRegistered = false
+    private val packageReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            appListVersion++
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +132,34 @@ class MainActivity : ComponentActivity() {
                 LauncherUI()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Installs and removals started from the web interface land here while the overlay is open.
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(this, packageReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        packageReceiverRegistered = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Coming back from the system install or uninstall screen.
+        appListVersion++
+    }
+
+    override fun onStop() {
+        if (packageReceiverRegistered) {
+            unregisterReceiver(packageReceiver)
+            packageReceiverRegistered = false
+        }
+        super.onStop()
     }
 
     /** Asks the service to apply the web server setting now. */
@@ -165,7 +210,8 @@ class MainActivity : ComponentActivity() {
 
         val focusRequester = remember { FocusRequester() }
 
-        val allApps = remember { mutableStateOf(appLauncher.getInstalledApps()) }
+        // Filled off the main thread: queryIntentActivities can be slow on a device with many apps.
+        val allApps = remember { mutableStateOf(emptyList<AppInfo>()) }
         val totalItems = BUTTON_COUNT + allApps.value.size
         val ipAddress = remember { getLocalIpAddress() }
         var accessCode by remember { mutableStateOf(settings.access.getOrCreateCode()) }
@@ -211,6 +257,37 @@ class MainActivity : ComponentActivity() {
             } else {
                 launchMessage = "Couldn't open ${app.name}"
             }
+        }
+
+        // Publishes a freshly read list and keeps the selection on the same app. If that app is
+        // gone, the index is clamped to the new list. Runs on the main thread.
+        fun publishApps(fresh: List<AppInfo>) {
+            if (fresh == allApps.value) return
+            val selectedPackage = allApps.value.getOrNull(selectedIndex - BUTTON_COUNT)?.packageName
+            allApps.value = fresh
+            if (selectedIndex >= BUTTON_COUNT) {
+                val moved = selectedPackage
+                    ?.let { pkg -> fresh.indexOfFirst { it.packageName == pkg } }
+                    ?.takeIf { it >= 0 }
+                selectedIndex = when {
+                    moved != null -> BUTTON_COUNT + moved
+                    fresh.isEmpty() -> BUTTON_COUNT - 1
+                    else -> selectedIndex.coerceAtMost(BUTTON_COUNT + fresh.size - 1)
+                }
+            }
+        }
+
+        // First read, as soon as the activity starts.
+        LaunchedEffect(Unit) {
+            publishApps(withContext(Dispatchers.Default) { appLauncher.getInstalledApps() })
+        }
+
+        // Re-read while the overlay is open: when it opens, on resume and on package changes. A newer
+        // change restarts this effect, which drops the read in flight.
+        LaunchedEffect(showUI, appListVersion) {
+            if (!showUI) return@LaunchedEffect
+            delay(REFRESH_DEBOUNCE_MS)
+            publishApps(withContext(Dispatchers.Default) { appLauncher.getInstalledApps() })
         }
 
         LaunchedEffect(showUI) {
@@ -446,7 +523,8 @@ class MainActivity : ComponentActivity() {
                         state = listState,
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        itemsIndexed(allApps.value) { index, app ->
+                        // Keyed by package so the scroll position follows an app when the list changes around it.
+                        itemsIndexed(allApps.value, key = { _, app -> app.packageName }) { index, app ->
                             val itemIndex = index + BUTTON_COUNT
                             val selected = itemIndex == selectedIndex
                             val rowShape = RoundedCornerShape(6.dp)

@@ -16,6 +16,7 @@ PKG=com.tpn.displaylauncher
 OUT=${SMOKE_OUT:-smoke-artifacts}/overlay
 UI="$OUT/ui.xml"
 failures=0
+disabled_pkg=""
 
 mkdir -p "$OUT"
 : > "$OUT/results.log"
@@ -23,6 +24,15 @@ mkdir -p "$OUT"
 log() { printf '%s\n' "$*" | tee -a "$OUT/results.log"; }
 pass() { log "PASS  $1"; }
 fail() { log "FAIL  $1"; failures=$((failures + 1)); }
+
+# Puts back the app that the list-refresh check disabled, whatever happens.
+restore() {
+  if [ -n "$disabled_pkg" ]; then
+    adb shell pm enable "$disabled_pkg" > /dev/null 2>&1 || true
+    disabled_pkg=""
+  fi
+}
+trap restore EXIT
 
 shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
 
@@ -114,6 +124,48 @@ fi
 for label in "Set Default" "Android Settings" "New code" "Web server: On" "Remote install: Off" "Hide UI"; do
   expect_shows "button '$label' is shown" "$label"
 done
+
+# ---- The app list follows package changes while the overlay is open (#31) -------------------
+# Disabling an app takes it out of the launcher list and enabling it puts it back. Both send
+# package broadcasts, the same ones an install or uninstall sends. The overlay stays open.
+
+target=""
+candidates=$(grep -oE 'text="[a-z][a-z0-9_]*(\.[a-z0-9_]+)+"' "$UI" | sed -e 's/^text="//' -e 's/"$//' \
+  | grep -v -E "^${PKG//./\\.}\$|launcher|systemui|settings|setup|inputmethod|keyboard" | head -n 5)
+for candidate in $candidates; do
+  out=$(adb shell pm disable-user --user 0 "$candidate" 2>&1)
+  if printf '%s' "$out" | grep -qi 'disabled'; then
+    target="$candidate"
+    disabled_pkg="$candidate"
+    break
+  fi
+done
+
+if [ -z "$target" ]; then
+  fail "list refresh: no app on the screen could be disabled for the check"
+else
+  sleep 3
+  if dump_ui; then
+    if shows "$target"; then
+      fail "a disabled app is removed from the open overlay: '$target' is still listed"
+    else
+      pass "a disabled app is removed from the open overlay"
+    fi
+  else
+    fail "a disabled app is removed from the open overlay: could not read the screen"
+  fi
+  shot list-app-removed
+
+  adb shell pm enable "$target" > /dev/null 2>&1 || true
+  disabled_pkg=""
+  sleep 3
+  if dump_ui; then
+    expect_shows "an enabled app is added back to the open overlay" "$target"
+  else
+    fail "an enabled app is added back to the open overlay: could not read the screen"
+  fi
+  shot list-app-added
+fi
 
 # ---- D-pad: New code needs a second press, and moving away cancels it -----------------------
 
