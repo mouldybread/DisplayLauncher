@@ -16,31 +16,28 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 
+/**
+ * Foreground service that keeps the web server running. The server's lifecycle (idempotent
+ * starts, one cancellable retry path, teardown) is in [ServerSupervisor]; this class supplies
+ * the Android parts. See docs/design/launcher-service.md.
+ */
 class LauncherService : Service() {
 
-    private var webServer: LauncherWebServer? = null
-    private var restartAttempts = 0
-    private val maxRestartAttempts = 5
+    private lateinit var supervisor: ServerSupervisor
 
-    // Class-level handler and runnable to prevent duplicate loops and memory leaks
-    private val monitoringHandler = Handler(Looper.getMainLooper())
+    // One handler for the periodic check and the supervisor's retry, so onDestroy can clear both.
+    private val handler = Handler(Looper.getMainLooper())
     private val monitoringRunnable = object : Runnable {
         override fun run() {
             try {
                 AppLauncher(applicationContext).cleanupOldApks()
-                // Check if server is still alive, unless it has been turned off on the device
-                if (!RemoteSettings.get(applicationContext).webServerEnabled) {
-                    if (webServer != null) stopWebServer()
-                } else if (webServer == null || !webServer!!.isAlive) {
-                    Log.w(TAG, "Web server is not running. Attempting restart...")
-                    startWebServer()
-                }
+                supervisor.reconcile()
             } catch (e: Exception) {
                 Log.e(TAG, "Error in server monitoring: ${e.message}", e)
             }
 
             // Check again in 60 seconds
-            monitoringHandler.postDelayed(this, 60000)
+            handler.postDelayed(this, MONITOR_INTERVAL_MS)
         }
     }
 
@@ -49,6 +46,7 @@ class LauncherService : Service() {
         const val NOTIFICATION_ID = 1
         const val CHANNEL_ID = "LauncherServiceChannel"
         const val PORT = 9091
+        private const val MONITOR_INTERVAL_MS = 60_000L
 
         /** Sent by the settings overlay after the web server or remote install setting changes. */
         const val ACTION_APPLY_SETTINGS = "com.tpn.displaylauncher.APPLY_SETTINGS"
@@ -91,20 +89,36 @@ class LauncherService : Service() {
         ensureBootReceiverEnabled()
         createNotificationChannel()
 
-        // Start server monitoring once upon service creation
-        startServerMonitoring()
+        supervisor = ServerSupervisor(
+            enabled = { RemoteSettings.get(applicationContext).webServerEnabled },
+            prepare = { promoteToForeground() },
+            bringUp = { startWebServer() },
+            scheduler = HandlerScheduler(handler),
+            onGiveUp = {
+                Log.e(TAG, "Could not run in the foreground. Stopping the service.")
+                stopSelf()
+            },
+            log = { message, error ->
+                if (error != null) Log.e(TAG, message, error) else Log.w(TAG, message)
+            },
+        )
+
+        // Check the server once a minute from now on
+        handler.removeCallbacks(monitoringRunnable)
+        handler.postDelayed(monitoringRunnable, MONITOR_INTERVAL_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "Service started")
-        startForegroundService()
         // Every start, including ACTION_APPLY_SETTINGS, applies the current on-device settings.
-        startWebServer()
+        // A healthy server is left running, so repeated starts do not rebind the port.
+        supervisor.reconcile()
 
-        return START_STICKY
+        return if (supervisor.gaveUp) START_NOT_STICKY else START_STICKY
     }
 
-    private fun startForegroundService() {
+    /** Goes (or stays) in the foreground and refreshes the notification. Throws if it cannot. */
+    private fun promoteToForeground() {
         val notificationIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -124,60 +138,39 @@ class LauncherService : Service() {
             .setOngoing(true)
             .build()
 
-        try {
-            // On Android 13+ (API 33), check if POST_NOTIFICATIONS is granted.
-            // Note: We still call startForeground() regardless, as the OS requires it
-            // to prevent foreground service timeout crashes, but the OS will safely
-            // suppress the visual notification if the runtime permission is denied.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                Log.w(TAG, "POST_NOTIFICATIONS permission is not granted. Service will run, but notification display will be suppressed.")
-            }
-
-            startForeground(NOTIFICATION_ID, notification)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start foreground service: ${e.message}", e)
+        // On Android 13+ (API 33), check if POST_NOTIFICATIONS is granted.
+        // Note: We still call startForeground() regardless, as the OS requires it
+        // to prevent foreground service timeout crashes, but the OS will safely
+        // suppress the visual notification if the runtime permission is denied.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "POST_NOTIFICATIONS permission is not granted. Service will run, but notification display will be suppressed.")
         }
+
+        startForeground(NOTIFICATION_ID, notification)
     }
 
-    private fun startWebServer() {
+    /** Creates and starts the web server. Throws if the port cannot be bound. */
+    private fun startWebServer(): ManagedServer {
+        val settings = RemoteSettings.get(applicationContext)
+        settings.access.getOrCreateCode()
+
+        val server = LauncherWebServer(
+            port = PORT,
+            actions = AppLauncher(applicationContext),
+            access = settings.access,
+            packageOpsEnabled = { settings.remotePackageOps },
+            assets = { path -> readAsset(path) },
+            tempDir = java.io.File(cacheDir, "http-tmp"),
+        )
         try {
-            stopWebServer()
-
-            val settings = RemoteSettings.get(applicationContext)
-            if (!settings.webServerEnabled) {
-                Log.i(TAG, "Web server is turned off in settings")
-                return
-            }
-            settings.access.getOrCreateCode()
-
-            val appLauncher = AppLauncher(applicationContext)
-            webServer = LauncherWebServer(
-                port = PORT,
-                actions = appLauncher,
-                access = settings.access,
-                packageOpsEnabled = { settings.remotePackageOps },
-                assets = { path -> readAsset(path) },
-                tempDir = java.io.File(cacheDir, "http-tmp"),
-            )
-            webServer?.start()
-
-            Log.d(TAG, "Web server started successfully")
-            restartAttempts = 0
-
+            server.start()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start web server: ${e.message}", e)
-
-            // Attempt restart after delay
-            if (restartAttempts < maxRestartAttempts) {
-                restartAttempts++
-                Handler(Looper.getMainLooper()).postDelayed({
-                    startWebServer()
-                }, 5000) // Wait 5 seconds before retry
-            } else {
-                Log.e(TAG, "Max restart attempts reached. Service may need manual restart.")
-            }
+            runCatching { server.stop() }
+            throw e
         }
+        Log.d(TAG, "Web server started successfully")
+        return WebServerHandle(server)
     }
 
     private fun readAsset(path: String): String? = try {
@@ -185,22 +178,6 @@ class LauncherService : Service() {
     } catch (e: java.io.IOException) {
         Log.e(TAG, "Missing web asset $path")
         null
-    }
-
-    private fun stopWebServer() {
-        try {
-            webServer?.stop()
-            webServer = null
-            Log.d(TAG, "Web server stopped")
-        } catch (e: Exception) {
-            Log.e(TAG, "Error stopping web server: ${e.message}", e)
-        }
-    }
-
-    private fun startServerMonitoring() {
-        // Clear any existing callbacks just in case, then start monitoring after 60 seconds
-        monitoringHandler.removeCallbacks(monitoringRunnable)
-        monitoringHandler.postDelayed(monitoringRunnable, 60000)
     }
 
     private fun createNotificationChannel() {
@@ -221,9 +198,9 @@ class LauncherService : Service() {
         super.onDestroy()
         Log.d(TAG, "Service destroyed")
 
-        // Clean up handler callbacks to prevent leaks
-        monitoringHandler.removeCallbacks(monitoringRunnable)
-        stopWebServer()
+        // Clear the periodic check and any pending retry, then stop the server.
+        handler.removeCallbacksAndMessages(null)
+        if (::supervisor.isInitialized) supervisor.shutdown()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -246,4 +223,19 @@ class LauncherService : Service() {
             restartServicePendingIntent
         )
     }
+}
+
+/** Backs [ServerSupervisor]'s retry with the service's main-thread handler. */
+private class HandlerScheduler(private val handler: Handler) : Scheduler {
+    override fun schedule(delayMs: Long, task: () -> Unit): Cancellable {
+        val runnable = Runnable { task() }
+        handler.postDelayed(runnable, delayMs)
+        return Cancellable { handler.removeCallbacks(runnable) }
+    }
+}
+
+/** Lets the supervisor watch and stop a started [LauncherWebServer]. */
+private class WebServerHandle(private val server: LauncherWebServer) : ManagedServer {
+    override val isAlive: Boolean get() = server.isAlive
+    override fun stop() = server.stop()
 }
