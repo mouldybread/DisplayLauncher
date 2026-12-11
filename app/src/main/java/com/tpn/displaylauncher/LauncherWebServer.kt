@@ -2,7 +2,6 @@ package com.tpn.displaylauncher
 
 import android.util.Log
 import com.google.gson.Gson
-import com.google.gson.JsonObject
 import fi.iki.elonen.NanoHTTPD
 import java.io.File
 import java.io.IOException
@@ -16,21 +15,10 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** What the web server can ask the device to do. Implemented by [AppLauncher]. */
-interface LauncherActions {
-    val apkDir: File
-    fun getInstalledApps(): List<AppInfo>
-    fun launchApp(packageName: String): Boolean
-    fun launchAppWithIntent(packageName: String, action: String?, data: String?, extras: Map<String, Any>?): Boolean
-    fun uninstallApp(packageName: String): Boolean
-    fun installApkFromFile(apkFile: File): Boolean
-    fun installerPackages(): Set<String>
-    fun cleanupOldApks()
-}
-
 /**
  * HTTP API and web UI on port 9091. Every request passes the guard pipeline in [serve] before
- * any body is read; see docs/design/remote-auth.md.
+ * any body is read; see docs/design/remote-auth.md. Bodies are validated by [ApiRequests], the
+ * browser files come from [WebAssets], and the authenticated routes are listed in [routes].
  */
 class LauncherWebServer(
     port: Int,
@@ -45,6 +33,18 @@ class LauncherWebServer(
     private val gson = Gson()
     private val uploadInProgress = AtomicBoolean(false)
     private val configuredPort = port
+
+    private val routes = RouteTable(
+        WebAssets.PROTECTED.map { (path, page) -> Route(path, post = false) { asset(page) } } + listOf(
+            Route("/api/apps", post = false) { getApps() },
+            Route("/api/settings", post = false) { settings() },
+            Route("/api/launch", post = true) { launchApp(it.session, it.length) },
+            Route("/api/launch-intent", post = true) { launchAppWithIntent(it.session, it.length) },
+            Route("/api/uninstall", post = true, needsPackageOps = true) { uninstallApp(it.session, it.length) },
+            Route("/api/upload-apk", post = true, needsPackageOps = true) { uploadApk(it.session) },
+            Route("/api/logout", post = true) { logout(it.session) },
+        )
+    )
 
     init {
         setAsyncRunner(BoundedRunner(MAX_WORKERS, MAX_QUEUED))
@@ -100,40 +100,28 @@ class LauncherWebServer(
         when (uri) {
             "/api/health" -> return if (method == Method.POST) notFound() else jsonResponse(true, "Server is running")
             "/api/login" -> return if (method == Method.POST) login(session, length) else notFound()
-            "/login.js" -> return asset("web/login.js", MIME_JS)
-            "/session.js" -> return asset("web/session.js", MIME_JS)
-            "/style.css" -> return asset("web/style.css", MIME_CSS)
         }
+        WebAssets.PUBLIC[uri]?.let { return asset(it) }
 
         // 5. Authentication.
         val auth = authenticate(session)
         if (auth.outcome != AccessControl.Outcome.OK) {
             return if (uri == "/" && method != Method.POST && auth.outcome == AccessControl.Outcome.MISSING) {
-                asset("web/login.html", MIME_HTML_UTF8)
+                asset(WebAssets.LOGIN_PAGE)
             } else {
                 authFailure(auth)
             }
         }
 
         // 6. Package operations need their own on-device setting.
-        if ((uri == "/api/uninstall" || uri == "/api/upload-apk") && !packageOpsEnabled()) {
+        val route = routes.find(uri)
+        if (route != null && route.needsPackageOps && !packageOpsEnabled()) {
             return rejected(Response.Status.FORBIDDEN, "Remote install/uninstall is turned off on the device.")
         }
 
-        // 7. Handlers.
-        val get = method != Method.POST
-        return when (uri) {
-            "/" -> if (get) asset("web/index.html", MIME_HTML_UTF8) else notFound()
-            "/app.js" -> if (get) asset("web/app.js", MIME_JS) else notFound()
-            "/api/apps" -> if (get) getApps() else notFound()
-            "/api/settings" -> if (get) settings() else notFound()
-            "/api/launch" -> if (!get) launchApp(session, length) else notFound()
-            "/api/launch-intent" -> if (!get) launchAppWithIntent(session, length) else notFound()
-            "/api/uninstall" -> if (!get) uninstallApp(session, length) else notFound()
-            "/api/upload-apk" -> if (!get) uploadApk(session) else notFound()
-            "/api/logout" -> if (!get) logout(session) else notFound()
-            else -> notFound()
-        }
+        // 7. Handlers. A known path with the wrong method keeps its pre-#3 404.
+        if (route == null || (method == Method.POST) != route.post) return notFound()
+        return route.handler(RequestContext(session, length))
     }
 
     // ---- Access control -------------------------------------------------------------------
@@ -160,7 +148,7 @@ class LauncherWebServer(
 
     private fun login(session: IHTTPSession, length: Long?): Response {
         val body = readBody(session, length)
-        val code = parseLoginCode(body, session.headers["content-type"])
+        val code = ApiRequests.loginCode(body, session.headers["content-type"])
         val result = access.checkCode(clientAddress(session), code)
         if (result.outcome != AccessControl.Outcome.OK) {
             Log.i(TAG, "Login refused (${result.outcome})")
@@ -176,27 +164,6 @@ class LauncherWebServer(
     private fun logout(session: IHTTPSession): Response {
         access.revokeSession(readCookie(session.headers["cookie"], COOKIE_NAME))
         return jsonResponse(true, "Logged out").apply { addHeader("Set-Cookie", sessionCookie("", 0)) }
-    }
-
-    private fun parseLoginCode(body: String, contentType: String?): String? {
-        if (contentType?.contains("application/json", ignoreCase = true) == true) {
-            return try {
-                gson.fromJson(body, JsonObject::class.java)?.get("code")?.takeIf { it.isJsonPrimitive }?.asString
-            } catch (e: Exception) {
-                null
-            }
-        }
-        for (pair in body.split("&")) {
-            val parts = pair.split("=", limit = 2)
-            if (parts.size == 2 && parts[0] == "code") {
-                return try {
-                    java.net.URLDecoder.decode(parts[1], "UTF-8")
-                } catch (e: Exception) {
-                    null
-                }
-            }
-        }
-        return null
     }
 
     // ---- Handlers -------------------------------------------------------------------------
@@ -216,10 +183,11 @@ class LauncherWebServer(
     }
 
     private fun launchApp(session: IHTTPSession, length: Long?): Response {
-        val json = readJson(session, length) ?: return jsonResponse(false, "Invalid JSON body")
-        val packageName = stringField(json, "packageName")
-        if (packageName.isNullOrEmpty()) return jsonResponse(false, "Package name is required")
-        return if (actions.launchApp(packageName)) {
+        val request = when (val parsed = ApiRequests.launch(readBodyOrNull(session, length))) {
+            is ParseResult.Ok -> parsed.value
+            is ParseResult.Invalid -> return jsonResponse(false, parsed.message)
+        }
+        return if (actions.launchApp(request.packageName)) {
             jsonResponse(true, "App launched successfully")
         } else {
             jsonResponse(false, "Failed to launch app")
@@ -227,20 +195,18 @@ class LauncherWebServer(
     }
 
     private fun launchAppWithIntent(session: IHTTPSession, length: Long?): Response {
-        val json = readJson(session, length) ?: return jsonResponse(false, "Invalid JSON body")
-        val packageName = stringField(json, "packageName")
-        val action = stringField(json, "action")
-        val data = stringField(json, "data")
-        val extras = parseExtras(json)
-        if (packageName.isNullOrEmpty()) return jsonResponse(false, "Package name is required")
+        val request = when (val parsed = ApiRequests.launchIntent(readBodyOrNull(session, length))) {
+            is ParseResult.Ok -> parsed.value
+            is ParseResult.Invalid -> return jsonResponse(false, parsed.message)
+        }
 
         if (!packageOpsEnabled() &&
-            IntentPolicy.isPackageOperation(packageName, action, actions.installerPackages())
+            IntentPolicy.isPackageOperation(request.packageName, request.action, actions.installerPackages())
         ) {
             return rejected(Response.Status.FORBIDDEN, "Remote install/uninstall is turned off on the device.")
         }
         // Intent data and extras are deliberately not logged.
-        return if (actions.launchAppWithIntent(packageName, action, data, extras)) {
+        return if (actions.launchAppWithIntent(request.packageName, request.action, request.data, request.extras)) {
             jsonResponse(true, "App launched successfully with intent")
         } else {
             jsonResponse(false, "Failed to launch app with intent")
@@ -248,10 +214,11 @@ class LauncherWebServer(
     }
 
     private fun uninstallApp(session: IHTTPSession, length: Long?): Response {
-        val json = readJson(session, length) ?: return jsonResponse(false, "Invalid JSON body")
-        val packageName = stringField(json, "packageName")
-        if (packageName.isNullOrEmpty()) return jsonResponse(false, "Package name is required")
-        return if (actions.uninstallApp(packageName)) {
+        val request = when (val parsed = ApiRequests.uninstall(readBodyOrNull(session, length))) {
+            is ParseResult.Ok -> parsed.value
+            is ParseResult.Invalid -> return jsonResponse(false, parsed.message)
+        }
+        return if (actions.uninstallApp(request.packageName)) {
             jsonResponse(true, "Uninstall dialog opened")
         } else {
             jsonResponse(false, "Failed to open uninstall dialog")
@@ -311,21 +278,19 @@ class LauncherWebServer(
         return String(buffer, 0, read, Charsets.UTF_8)
     }
 
-    private fun readJson(session: IHTTPSession, length: Long?): JsonObject? = try {
-        gson.fromJson(readBody(session, length), JsonObject::class.java)
+    /** The body, or null if it could not be read. */
+    private fun readBodyOrNull(session: IHTTPSession, length: Long?): String? = try {
+        readBody(session, length)
     } catch (e: Exception) {
         null
-    }
-
-    private fun stringField(json: JsonObject, name: String): String? {
-        val value = json.get(name) ?: return null
-        return if (value.isJsonPrimitive) value.asString else null
     }
 
     private fun asset(path: String, mime: String): Response {
         val content = assets(path) ?: return internalError()
         return newFixedLengthResponse(Response.Status.OK, mime, content)
     }
+
+    private fun asset(page: WebAssets.Asset): Response = asset(page.path, page.mime)
 
     private fun jsonResponse(success: Boolean, message: String): Response =
         newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(mapOf("success" to success, "message" to message)))
@@ -349,9 +314,6 @@ class LauncherWebServer(
         const val MAX_WORKERS = 8
         const val MAX_QUEUED = 16
         private const val MIME_JSON = "application/json"
-        private const val MIME_JS = "application/javascript; charset=utf-8"
-        private const val MIME_CSS = "text/css; charset=utf-8"
-        private const val MIME_HTML_UTF8 = "text/html; charset=utf-8"
 
         const val CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; " +
             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; " +
@@ -394,52 +356,6 @@ class LauncherWebServer(
                 Log.w(TAG, "Could not list network interfaces (${e.javaClass.simpleName})")
             }
             return names
-        }
-
-        /** Parses intent extras: extra_string with smart typing, and extra_* fields keeping JSON types. */
-        fun parseExtras(json: JsonObject): Map<String, Any> {
-            val extras = mutableMapOf<String, Any>()
-            json.get("extra_string")?.takeIf { it.isJsonPrimitive }?.asString?.let { extraString ->
-                extraString.split(",").forEach { pair ->
-                    val parts = pair.split(":", limit = 2)
-                    if (parts.size == 2) {
-                        val k = parts[0].trim()
-                        val v = parts[1].trim()
-                        extras[k] = when {
-                            v.equals("true", ignoreCase = true) -> true
-                            v.equals("false", ignoreCase = true) -> false
-                            v.toIntOrNull() != null -> v.toInt()
-                            v.toLongOrNull() != null -> v.toLong()
-                            v.toDoubleOrNull() != null -> v.toDouble()
-                            else -> v
-                        }
-                    }
-                }
-            }
-            json.entrySet().forEach { (key, value) ->
-                if (key.startsWith("extra_") && key != "extra_string") {
-                    val extraKey = key.removePrefix("extra_")
-                    if (value.isJsonPrimitive) {
-                        val primitive = value.asJsonPrimitive
-                        when {
-                            primitive.isBoolean -> extras[extraKey] = primitive.asBoolean
-                            primitive.isNumber -> {
-                                val numStr = primitive.asString
-                                if (numStr.contains(".")) {
-                                    extras[extraKey] = primitive.asDouble
-                                } else {
-                                    val longVal = primitive.asLong
-                                    extras[extraKey] = if (longVal in Int.MIN_VALUE..Int.MAX_VALUE) longVal.toInt() else longVal
-                                }
-                            }
-                            primitive.isString -> extras[extraKey] = primitive.asString
-                        }
-                    } else {
-                        extras[extraKey] = value.toString()
-                    }
-                }
-            }
-            return extras
         }
     }
 
