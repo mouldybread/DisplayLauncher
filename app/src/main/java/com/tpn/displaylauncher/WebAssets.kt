@@ -14,10 +14,11 @@ object WebAssets {
     /** Shown at "/" once the request is authenticated. */
     val INDEX_PAGE = Asset("web/index.html", MIME_HTML_UTF8)
 
-    /** Served without authentication, because the login page needs them. */
+    /** Served without authentication, because the login page needs it. */
     val PUBLIC: Map<String, Asset> = mapOf(
         "/login.js" to Asset("web/login.js", MIME_JS),
         "/session.js" to Asset("web/session.js", MIME_JS),
+        "/theme.js" to Asset("web/theme.js", MIME_JS),
         "/style.css" to Asset("web/style.css", MIME_CSS),
     )
 
