@@ -1,8 +1,13 @@
 'use strict';
 (function () {
+    // How often the open page re-reads the app list, so installs and removals show up without a reload.
+    const APP_POLL_MS = 5000;
+
     let allApps = [];
+    let lastAppsJson = '';
     let packageOps = false;
     let healthCheckInterval;
+    let appPollInterval;
     let messageTimer;
 
     const appList = document.getElementById('appList');
@@ -48,13 +53,41 @@
         try {
             await loadSettings();
             const response = await dlFetch('/api/apps');
-            allApps = await response.json();
+            const text = await response.text();
+            allApps = JSON.parse(text);
+            lastAppsJson = text;
             renderApps(filterApps());
             startHealthCheck();
+            startAppPolling();
         } catch (error) {
             setListText('Error loading apps. Server may be down.', 'error-text');
             setTimeout(loadApps, 5000);
         }
+    }
+
+    // Re-reads the list and redraws it only when it changed. A failed read leaves the list as it is.
+    async function refreshApps() {
+        try {
+            const response = await dlFetch('/api/apps');
+            if (!response.ok) return;
+            const text = await response.text();
+            if (text === lastAppsJson) return;
+            allApps = JSON.parse(text);
+            lastAppsJson = text;
+            renderApps(filterApps());
+        } catch (error) {
+            // Keep showing the last list.
+        }
+    }
+
+    function startAppPolling() {
+        if (appPollInterval) return;
+        appPollInterval = setInterval(function () {
+            if (!document.hidden) refreshApps();
+        }, APP_POLL_MS);
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) refreshApps();
+        });
     }
 
     function startHealthCheck() {
@@ -123,7 +156,8 @@
         try {
             const result = await postJson('/api/uninstall', { packageName: app.packageName });
             showMessage(result.success ? 'success' : 'error', result.message);
-            if (result.success) setTimeout(loadApps, 2000);
+            // The dialog is only open on the device. The polling above picks the change up once it is confirmed.
+            if (result.success) setTimeout(refreshApps, 2000);
         } catch (error) {
             showMessage('error', 'Failed to uninstall app. Server may be down.');
         }
@@ -144,7 +178,7 @@
             showMessage(result.success ? 'success' : 'error', result.message);
             if (result.success) {
                 fileInput.value = '';
-                setTimeout(loadApps, 3000);
+                setTimeout(refreshApps, 3000);
             }
         } catch (error) {
             showMessage('error', 'Failed to upload APK. Server may be down.');
