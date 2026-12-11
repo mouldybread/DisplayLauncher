@@ -33,6 +33,7 @@ Earlier versions had no authentication. After upgrading, the web server is still
 2. Browsers: reload the page and log in with the code.
 3. Home Assistant and scripts: add `X-Access-Code: <code>` to every request ([HomeAssistant.md](./HomeAssistant.md), [API.md](./API.md)). Use the device's IP address, not a hostname: requests that name the device by hostname are refused.
 4. If you upload or uninstall apps remotely, turn on **Remote install** on the device.
+5. Check the HTTP status, not only `"success"`. A launch that fails now returns `4xx` or `5xx` instead of `200` with `"success": false`, and uninstall and upload return `202` because they only open a dialog on the device. A `launch-intent` request with `data` and no `action` is now a `VIEW` intent. See [API.md](./API.md#status-codes).
 
 ## Installation
 
@@ -86,7 +87,7 @@ Use the device's IP address. Requests that name the device by hostname are refus
 
 ### REST API Reference
 
-Every request below needs the `X-Access-Code` header (or a browser session). See [API.md](./API.md) for status codes and limits.
+Every request below needs the `X-Access-Code` header (or a browser session). See [API.md](./API.md) for status codes and limits. In short: `200` means the action ran, `202` means a dialog is open on the device and someone has to confirm it there, `400` is an invalid request, `404` is an app or activity that does not exist, and `500` is a device failure. The body is always `{"success": ..., "message": ...}`.
 
 #### Get Installed Applications
 
@@ -136,15 +137,16 @@ X-Access-Code: 123456
 | Field | Type | Description |
 |---|---|---|
 | `packageName` | String | Target package identifier (required). |
-| `action` | String | Intent action string (e.g., `android.intent.action.VIEW`). |
+| `action` | String | Intent action string (e.g., `android.intent.action.VIEW`). Omitted: `VIEW` if `data` is set, otherwise the app's main screen. |
 | `data` | String | Intent data URI string. |
-| `extra_string` | String | Comma-separated key-value pairs for intent extras (`key:value`). |
+| `extra_string` | String | Comma-separated key-value pairs for intent extras (`key:value`). Numbers and `true`/`false` are sent as numbers and booleans. |
+| `extra_<key>` | String, number or boolean | One intent extra. Keeps its JSON type. |
 
-While **Remote install** is off, install and uninstall intents and intents aimed at the package installer are refused with `403`.
+While **Remote install** is off, install and uninstall intents and intents aimed at the package installer are refused with `403`. While it is on, they answer `202`.
 
 #### Uninstall Application
 
-Needs **Remote install** turned on in the settings overlay.
+Needs **Remote install** turned on in the settings overlay. A `202` response means the uninstall dialog is open on the device, not that the app is gone.
 
 ```http
 POST http://[device-ip]:9091/api/uninstall
@@ -158,7 +160,7 @@ X-Access-Code: 123456
 
 #### Upload and Install APK
 
-Needs **Remote install** turned on in the settings overlay. The APK may be up to 200 MiB, and one upload runs at a time.
+Needs **Remote install** turned on in the settings overlay. The APK may be up to 200 MiB, and one upload runs at a time. A `202` response means the install dialog is open on the device.
 
 ```http
 POST http://[device-ip]:9091/api/upload-apk
@@ -175,7 +177,7 @@ X-Access-Code: 123456
 
 - **Default Home Requirement**: Must be registered as the default home launcher to ensure proper foreground task switching.
 - **Local Network Scope**: Restricted to local network interfaces; plain HTTP only, with no TLS/HTTPS support.
-- **User Prompts**: Package installation and removal actions require manual confirmation via system dialogs on the physical display.
+- **User Prompts**: Package installation and removal actions require manual confirmation via system dialogs on the physical display. The API answers `202` once the dialog is open and cannot see the outcome.
 
 
 
