@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -599,11 +600,11 @@ class MainActivity : ComponentActivity() {
         Button(
             onClick = onClick,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            modifier = Modifier.border(
-                width = if (selected) 1.5.dp else 0.dp,
-                color = if (selected) OverlayPalette.Accent else Color.Transparent,
-                shape = ButtonDefaults.shape
-            ),
+            // The outline is the button's own border, so it follows the button's shape and size.
+            // A Modifier.border on the outside wrapped the extra space Material adds around a
+            // button to make a 48 dp touch target, which left a strip of background above and
+            // below the button and gave the outline the radius of the taller box.
+            border = if (selected) BorderStroke(1.5.dp, OverlayPalette.Accent) else null,
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (selected) OverlayPalette.Accent.copy(alpha = 0.28f) else OverlayPalette.ButtonFill,
                 contentColor = OverlayPalette.Text

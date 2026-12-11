@@ -3,7 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
     <title>Display Launcher - Control Panel</title>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -14,7 +16,10 @@
                     <h1><span class="status-indicator"></span>🚀 Display Launcher</h1>
                     <p class="subtitle">Control Panel - Launch apps remotely via API</p>
                 </div>
-                <button type="button" id="logoutBtn" class="logout-btn">Log out</button>
+                <div class="header-actions">
+                    <button type="button" id="themeToggle" class="theme-toggle">🌓 Auto</button>
+                    <button type="button" id="logoutBtn" class="logout-btn">Log out</button>
+                </div>
             </div>
         </div>
         <div class="content">

@@ -19,9 +19,10 @@ class WebRoutesTest {
 
     @Test
     fun assetTablesKeepTheirPathsAndTypes() {
-        assertEquals(setOf("/login.js", "/session.js", "/style.css"), WebAssets.PUBLIC.keys)
+        assertEquals(setOf("/login.js", "/session.js", "/theme.js", "/style.css"), WebAssets.PUBLIC.keys)
         assertEquals(setOf("/", "/app.js"), WebAssets.PROTECTED.keys)
         assertEquals(WebAssets.MIME_CSS, WebAssets.PUBLIC.getValue("/style.css").mime)
+        assertEquals(WebAssets.MIME_JS, WebAssets.PUBLIC.getValue("/theme.js").mime)
         assertEquals(WebAssets.MIME_JS, WebAssets.PROTECTED.getValue("/app.js").mime)
         assertEquals("web/index.html", WebAssets.PROTECTED.getValue("/").path)
         assertEquals("web/login.html", WebAssets.LOGIN_PAGE.path)

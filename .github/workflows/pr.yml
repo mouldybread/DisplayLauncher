@@ -56,6 +56,11 @@ jobs:
       - name: Test web page app list
         run: node scripts/ci/web-app-test.js
 
+      # The day/night theme: theme.js against a fake page, plus checks on the stylesheet and the
+      # two pages. Same Node, no packages.
+      - name: Test web page theme
+        run: node scripts/ci/web-theme-test.js
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
