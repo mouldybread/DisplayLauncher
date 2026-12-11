@@ -67,6 +67,22 @@ expect_hidden() {
   fi
 }
 
+# open_overlay: three D-pad down presses within a second of each other, up to three tries.
+# Sets $opened to 1 when the overlay title is on screen, and $attempt to the try that worked.
+open_overlay() {
+  opened=0
+  for attempt in 1 2 3; do
+    adb shell input keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
+    sleep 2
+    if dump_ui && shows_title; then
+      opened=1
+      return 0
+    fi
+    log "overlay not open after attempt $attempt"
+  done
+  return 1
+}
+
 # ---- Setup ----------------------------------------------------------------------------------
 
 adb wait-for-device
@@ -77,16 +93,7 @@ expect_hidden "overlay is hidden at first"
 
 # ---- Open: three D-pad down presses within a second of each other ---------------------------
 
-opened=0
-for attempt in 1 2 3; do
-  adb shell input keyevent KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN KEYCODE_DPAD_DOWN
-  sleep 2
-  if dump_ui && shows_title; then
-    opened=1
-    break
-  fi
-  log "overlay not open after attempt $attempt"
-done
+open_overlay
 shot overlay-open
 
 if [ "$opened" -ne 1 ]; then
@@ -132,6 +139,23 @@ fi
 key KEYCODE_BACK
 expect_hidden "Back closes the overlay"
 shot overlay-closed
+
+# ---- Center on an app launches it and hides the overlay (#30) -------------------------------
+# Down moves from the buttons to the first app in the list, and center launches it. If the
+# launch worked the overlay is gone. If it did not, the overlay stays open and this fails.
+
+adb shell am start -n "$PKG/.MainActivity" > /dev/null 2>&1 || true
+sleep 3
+if open_overlay; then
+  key KEYCODE_DPAD_DOWN
+  shot app-selected
+  key KEYCODE_DPAD_CENTER
+  sleep 2
+  expect_hidden "center on an app launches it and hides the overlay"
+  shot app-launched
+else
+  fail "center on an app launches it: the overlay did not open"
+fi
 
 adb shell rm -f /sdcard/overlay-ui.xml > /dev/null 2>&1 || true
 

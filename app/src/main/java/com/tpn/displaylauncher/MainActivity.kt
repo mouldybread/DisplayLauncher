@@ -24,10 +24,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,9 +51,34 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.net.Inet4Address
 import java.net.NetworkInterface
+
+/**
+ * Overlay colors, in one place. The overlay is a dark neutral surface with off-white text and one
+ * muted accent. Body text on [Background] and on [ButtonFill] is well above 4.5:1.
+ */
+private object OverlayPalette {
+    val Background = Color(0xFF111418)
+    val Text = Color(0xFFE8EAED)
+    val TextSecondary = Text.copy(alpha = 0.7f)
+    val Accent = Color(0xFF8AA4D6)
+    val ButtonFill = Color(0xFF2A3240)
+    val Divider = Text.copy(alpha = 0.16f)
+    val Message = Color(0xFFF2B8B5)
+    val MessageFill = Color(0xFF2B1F1F)
+
+    val Scheme = darkColorScheme(
+        primary = Accent,
+        onPrimary = Background,
+        background = Background,
+        onBackground = Text,
+        surface = Background,
+        onSurface = Text,
+    )
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -63,6 +91,9 @@ class MainActivity : ComponentActivity() {
         const val BTN_REMOTE_INSTALL = 4
         const val BTN_HIDE = 5
         const val BUTTON_COUNT = 6
+
+        // How long the failed-launch message stays up.
+        const val MESSAGE_MS = 4000L
     }
 
     private lateinit var appLauncher: AppLauncher
@@ -80,7 +111,9 @@ class MainActivity : ComponentActivity() {
         startForegroundService(launcherService)
 
         setContent {
-            LauncherUI()
+            MaterialTheme(colorScheme = OverlayPalette.Scheme) {
+                LauncherUI()
+            }
         }
     }
 
@@ -139,6 +172,7 @@ class MainActivity : ComponentActivity() {
         var webServerOn by remember { mutableStateOf(settings.webServerEnabled) }
         var remoteInstallOn by remember { mutableStateOf(settings.remotePackageOps) }
         var confirmNewCode by remember { mutableStateOf(false) }
+        var launchMessage by remember { mutableStateOf<String?>(null) }
 
         // Runs a button's action; used by touch and by the D-pad.
         fun activate(button: Int) {
@@ -167,12 +201,25 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Launches the app at appIndex in the app list. Used by tap, center, Enter and A, so they
+        // all end the same way: the overlay hides only when the launch worked.
+        fun launchAppAt(appIndex: Int) {
+            val app = allApps.value.getOrNull(appIndex) ?: return
+            if (appLauncher.launchApp(app.packageName) == ActionResult.Done) {
+                launchMessage = null
+                showUI = false
+            } else {
+                launchMessage = "Couldn't open ${app.name}"
+            }
+        }
+
         LaunchedEffect(showUI) {
             if (showUI && !hasSeenUI) {
                 prefs.edit { putBoolean("has_seen_ui", true) }
                 hasSeenUI = true
             }
             if (!showUI) confirmNewCode = false
+            launchMessage = null
             if (showUI) {
                 accessCode = settings.access.getOrCreateCode()
                 try {
@@ -183,13 +230,21 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        LaunchedEffect(launchMessage) {
+            if (launchMessage != null) {
+                delay(MESSAGE_MS)
+                launchMessage = null
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (showUI) Color(0xFF667eea) else Color.Black)
+                .background(if (showUI) OverlayPalette.Background else Color.Black)
                 .focusRequester(focusRequester)
                 .onKeyEvent { keyEvent ->
                     if (keyEvent.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
+                        launchMessage = null
                         when (keyEvent.nativeKeyEvent.keyCode) {
                             KeyEvent.KEYCODE_DPAD_DOWN -> {
                                 if (!showUI) {
@@ -251,22 +306,17 @@ class MainActivity : ComponentActivity() {
                                     true
                                 } else false
                             }
-                            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            KeyEvent.KEYCODE_DPAD_CENTER,
+                            KeyEvent.KEYCODE_ENTER,
+                            KeyEvent.KEYCODE_NUMPAD_ENTER,
+                            KeyEvent.KEYCODE_BUTTON_A -> {
                                 if (showUI) {
-                                    when (selectedIndex) {
-                                        in 0 until BUTTON_COUNT -> {
-                                            activate(selectedIndex)
-                                            true
-                                        }
-                                        else -> {
-                                            val appIndex = selectedIndex - BUTTON_COUNT
-                                            if (appIndex in allApps.value.indices) {
-                                                appLauncher.launchApp(allApps.value[appIndex].packageName)
-                                                showUI = false
-                                            }
-                                            true
-                                        }
+                                    if (selectedIndex in 0 until BUTTON_COUNT) {
+                                        activate(selectedIndex)
+                                    } else {
+                                        launchAppAt(selectedIndex - BUTTON_COUNT)
                                     }
+                                    true
                                 } else {
                                     false
                                 }
@@ -347,12 +397,12 @@ class MainActivity : ComponentActivity() {
                                 text = "🚀 Display Launcher",
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = OverlayPalette.Text
                             )
                             Text(
                                 text = if (webServerOn) "http://$ipAddress:${LauncherService.PORT}" else "Web server off",
                                 fontSize = 13.sp,
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = OverlayPalette.TextSecondary,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -360,7 +410,7 @@ class MainActivity : ComponentActivity() {
                             text = "Access code: ${formatCode(accessCode)}",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = OverlayPalette.Text
                         )
                     }
 
@@ -388,7 +438,7 @@ class MainActivity : ComponentActivity() {
 
                     HorizontalDivider(
                         thickness = 1.dp,
-                        color = Color.White.copy(alpha = 0.3f),
+                        color = OverlayPalette.Divider,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
 
@@ -398,18 +448,28 @@ class MainActivity : ComponentActivity() {
                     ) {
                         itemsIndexed(allApps.value) { index, app ->
                             val itemIndex = index + BUTTON_COUNT
+                            val selected = itemIndex == selectedIndex
+                            val rowShape = RoundedCornerShape(6.dp)
                             Column {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .pointerInput(app.packageName) {
+                                            detectTapGestures {
+                                                selectedIndex = itemIndex
+                                                launchAppAt(index)
+                                            }
+                                        }
                                         .padding(vertical = 6.dp)
                                         .background(
-                                            if (itemIndex == selectedIndex) Color.White.copy(alpha = 0.2f)
-                                            else Color.Transparent
+                                            if (selected) OverlayPalette.Accent.copy(alpha = 0.16f)
+                                            else Color.Transparent,
+                                            rowShape
                                         )
                                         .border(
-                                            width = if (itemIndex == selectedIndex) 2.dp else 0.dp,
-                                            color = if (itemIndex == selectedIndex) Color.White else Color.Transparent
+                                            width = if (selected) 1.dp else 0.dp,
+                                            color = if (selected) OverlayPalette.Accent else Color.Transparent,
+                                            shape = rowShape
                                         )
                                         .padding(8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -419,23 +479,37 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             text = app.name,
                                             fontSize = 18.sp,
-                                            color = Color.White,
+                                            color = OverlayPalette.Text,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = app.packageName,
                                             fontSize = 12.sp,
-                                            color = Color.White.copy(alpha = 0.7f)
+                                            color = OverlayPalette.TextSecondary
                                         )
                                     }
                                 }
                                 HorizontalDivider(
                                     thickness = 1.dp,
-                                    color = Color.White.copy(alpha = 0.2f)
+                                    color = OverlayPalette.Divider
                                 )
                             }
                         }
                     }
+                }
+
+                launchMessage?.let { message ->
+                    Text(
+                        text = message,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = OverlayPalette.Message,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(24.dp)
+                            .background(OverlayPalette.MessageFill, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
                 }
             }
         }
@@ -448,14 +522,14 @@ class MainActivity : ComponentActivity() {
             onClick = onClick,
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             modifier = Modifier.border(
-                width = if (selected) 3.dp else 0.dp,
-                color = if (selected) Color.White else Color.Transparent
+                width = if (selected) 1.5.dp else 0.dp,
+                color = if (selected) OverlayPalette.Accent else Color.Transparent,
+                shape = ButtonDefaults.shape
             ),
-            colors = if (selected) {
-                ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.3f))
-            } else {
-                ButtonDefaults.buttonColors()
-            }
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (selected) OverlayPalette.Accent.copy(alpha = 0.28f) else OverlayPalette.ButtonFill,
+                contentColor = OverlayPalette.Text
+            )
         ) {
             Text(label, fontSize = 13.sp)
         }
