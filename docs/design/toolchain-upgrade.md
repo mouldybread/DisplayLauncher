@@ -40,7 +40,7 @@ The Guava finding on #15 is `com.google.guava:guava@33.4.0-jre` (GHSA-xxph-c9ww-
 3. **Kotlin stayed at 2.1.0 in #18, then moved to 2.4.21 in #20.** Kotlin 2.5.0 (#14) does not work with CodeQL, which supports versions below 2.4.30. The new BOM compiled and passed with the 2.1.0 plugin, so no Kotlin change was needed in #18. A Dependabot `ignore` for 2.4.30 and later (PR #19) keeps #14 from being recreated. Kotlin 2.4.21 is below that limit, so Dependabot's #20 passed CodeQL and was merged. Remove the ignore once CodeQL supports the next Kotlin release.
 4. **`targetSdk` stays 35.** Only the compile API level changed. It is separate from `targetSdk`, which opts the app in to new runtime behavior. `minSdk` stays 29.
 5. **API 37.1 and not 37.2.** The Compose findings ask for 37.1 or later and suggest 37.2. 37.1 is the minimum that works. The syntax is `compileSdk { version = release(37) { minorApiLevel = 1 } }`.
-6. **Bouncy Castle pin.** Kept. Whether AGP 9.5.3 still pulls Bouncy Castle 1.79 was not checked, because the pin hides it. Checking it is a follow-up in #2.
+6. **Bouncy Castle pin.** Kept. AGP 9.5.3 pulls Bouncy Castle 1.80.2, not 1.79. This was checked on 2026-12-11 in test PR #26 (closed unmerged): without the pin, dependency review failed on GHSA-9pwp-9qqc-pr26 (critical) and GHSA-qp49-qgx5-5m26 (high). Re-check with each AGP update.
 7. **One PR, several commits.** The commits are merged with a rebase merge or a merge commit so that the steps stay separate on `master`. A squash merge would lose that.
 
 ## Commits
