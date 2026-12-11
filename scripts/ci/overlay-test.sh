@@ -16,6 +16,8 @@ PKG=com.tpn.displaylauncher
 OUT=${SMOKE_OUT:-smoke-artifacts}/overlay
 UI="$OUT/ui.xml"
 failures=0
+disabled_pkg=""
+removed_pkg=""
 
 mkdir -p "$OUT"
 : > "$OUT/results.log"
@@ -23,6 +25,19 @@ mkdir -p "$OUT"
 log() { printf '%s\n' "$*" | tee -a "$OUT/results.log"; }
 pass() { log "PASS  $1"; }
 fail() { log "FAIL  $1"; failures=$((failures + 1)); }
+
+# Puts back the app that the list-refresh checks disabled or removed, whatever happens.
+restore() {
+  if [ -n "$disabled_pkg" ]; then
+    adb shell pm enable "$disabled_pkg" > /dev/null 2>&1 || true
+    disabled_pkg=""
+  fi
+  if [ -n "$removed_pkg" ]; then
+    adb shell cmd package install-existing "$removed_pkg" > /dev/null 2>&1 || true
+    removed_pkg=""
+  fi
+}
+trap restore EXIT
 
 shot() { adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true; }
 
@@ -54,6 +69,26 @@ shows_title() { grep -Eq '(text|content-desc)="[^"]*Display Launcher"' "$UI" 2>/
 # expect_shows LABEL TEXT
 expect_shows() {
   if shows "$2"; then pass "$1"; else fail "$1: '$2' is not on screen"; fi
+}
+
+# expect_listed LABEL PACKAGE: the package is in the overlay's list.
+expect_listed() {
+  if dump_ui; then
+    expect_shows "$1" "$2"
+  else
+    fail "$1: could not read the screen"
+  fi
+}
+
+# expect_unlisted LABEL PACKAGE: the package is not in the overlay's list.
+expect_unlisted() {
+  if ! dump_ui; then
+    fail "$1: could not read the screen"
+  elif shows "$2"; then
+    fail "$1: '$2' is still listed"
+  else
+    pass "$1"
+  fi
 }
 
 # expect_hidden LABEL: the overlay title must be gone, and the screen must have been readable.
@@ -114,6 +149,52 @@ fi
 for label in "Set Default" "Android Settings" "New code" "Web server: On" "Remote install: Off" "Hide UI"; do
   expect_shows "button '$label' is shown" "$label"
 done
+
+# ---- The app list follows package changes while the overlay is open (#31) -------------------
+# One app that is listed on screen is disabled and enabled (PACKAGE_CHANGED broadcasts), then
+# uninstalled for the user and installed again from the system image (PACKAGE_REMOVED and
+# PACKAGE_ADDED, the broadcasts of a real uninstall and install). The overlay stays open.
+
+target=""
+candidates=$(grep -oE 'text="[a-z][a-z0-9_]*(\.[a-z0-9_]+)+"' "$UI" | sed -e 's/^text="//' -e 's/"$//' \
+  | grep -v -E "^${PKG//./\\.}\$|launcher|systemui|settings|setup|inputmethod|keyboard" | head -n 5)
+for candidate in $candidates; do
+  out=$(adb shell pm disable-user --user 0 "$candidate" 2>&1)
+  if printf '%s' "$out" | grep -qi 'disabled'; then
+    target="$candidate"
+    disabled_pkg="$candidate"
+    break
+  fi
+done
+
+if [ -z "$target" ]; then
+  fail "list refresh: no app on the screen could be disabled for the check"
+else
+  sleep 3
+  expect_unlisted "a disabled app is removed from the open overlay" "$target"
+  shot list-app-disabled
+
+  adb shell pm enable "$target" > /dev/null 2>&1 || true
+  disabled_pkg=""
+  sleep 3
+  expect_listed "an enabled app is added back to the open overlay" "$target"
+
+  out=$(adb shell pm uninstall --user 0 "$target" 2>&1)
+  if printf '%s' "$out" | grep -qi 'success'; then
+    removed_pkg="$target"
+    sleep 3
+    expect_unlisted "an uninstalled app is removed from the open overlay" "$target"
+    shot list-app-uninstalled
+
+    adb shell cmd package install-existing "$target" > /dev/null 2>&1 || true
+    removed_pkg=""
+    sleep 3
+    expect_listed "an installed app is added to the open overlay" "$target"
+    shot list-app-installed
+  else
+    fail "list refresh: could not uninstall '$target' for the user: $out"
+  fi
+fi
 
 # ---- D-pad: New code needs a second press, and moving away cancels it -----------------------
 
