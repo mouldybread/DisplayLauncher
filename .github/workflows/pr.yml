@@ -51,6 +51,11 @@ jobs:
       - name: Test version rules
         run: bash scripts/ci/test-version-rules.sh
 
+      # The control panel's app.js against a fake page and clock (#31). Node comes with the runner
+      # image, and the test needs no packages.
+      - name: Test web page app list
+        run: node scripts/ci/web-app-test.js
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
