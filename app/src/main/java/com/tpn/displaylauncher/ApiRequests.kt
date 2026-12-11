@@ -12,6 +12,10 @@ sealed interface ParseResult<out T> {
 
 data class LaunchRequest(val packageName: String)
 
+/**
+ * [action] is already resolved: null means the app's main entry, and data with no action is
+ * ACTION_VIEW. [data] is null when it was missing or blank.
+ */
 data class IntentRequest(
     val packageName: String,
     val action: String?,
@@ -23,36 +27,51 @@ data class UninstallRequest(val packageName: String)
 
 /**
  * Reads and validates request bodies into typed requests. Contains no Android code and does no
- * I/O: a body that could not be read arrives as null.
+ * I/O: a body that could not be read arrives as null. Every Invalid result is a 400.
  */
 object ApiRequests {
     const val INVALID_JSON = "Invalid JSON body"
     const val PACKAGE_REQUIRED = "Package name is required"
+    const val ACTION_VIEW = "android.intent.action.VIEW"
 
     private val gson = Gson()
 
     fun launch(body: String?): ParseResult<LaunchRequest> {
         val json = parseJson(body) ?: return ParseResult.Invalid(INVALID_JSON)
-        val packageName = stringField(json, "packageName")
-        if (packageName.isNullOrEmpty()) return ParseResult.Invalid(PACKAGE_REQUIRED)
-        return ParseResult.Ok(LaunchRequest(packageName))
+        return when (val name = packageName(json)) {
+            is ParseResult.Invalid -> name
+            is ParseResult.Ok -> ParseResult.Ok(LaunchRequest(name.value))
+        }
     }
 
     fun launchIntent(body: String?): ParseResult<IntentRequest> {
         val json = parseJson(body) ?: return ParseResult.Invalid(INVALID_JSON)
-        val packageName = stringField(json, "packageName")
-        val action = stringField(json, "action")
-        val data = stringField(json, "data")
-        val extras = IntentExtras.parse(json)
-        if (packageName.isNullOrEmpty()) return ParseResult.Invalid(PACKAGE_REQUIRED)
-        return ParseResult.Ok(IntentRequest(packageName, action, data, extras))
+        val packageName = when (val name = packageName(json)) {
+            is ParseResult.Invalid -> return name
+            is ParseResult.Ok -> name.value
+        }
+        val action = when (val field = text(json, "action")) {
+            is ParseResult.Invalid -> return field
+            is ParseResult.Ok -> field.value?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val data = when (val field = text(json, "data")) {
+            is ParseResult.Invalid -> return field
+            is ParseResult.Ok -> field.value?.takeIf { it.isNotBlank() }
+        }
+        val extras = when (val parsed = IntentExtras.parse(json)) {
+            is ParseResult.Invalid -> return parsed
+            is ParseResult.Ok -> parsed.value
+        }
+        val resolved = action ?: if (data != null) ACTION_VIEW else null
+        return ParseResult.Ok(IntentRequest(packageName, resolved, data, extras))
     }
 
     fun uninstall(body: String?): ParseResult<UninstallRequest> {
         val json = parseJson(body) ?: return ParseResult.Invalid(INVALID_JSON)
-        val packageName = stringField(json, "packageName")
-        if (packageName.isNullOrEmpty()) return ParseResult.Invalid(PACKAGE_REQUIRED)
-        return ParseResult.Ok(UninstallRequest(packageName))
+        return when (val name = packageName(json)) {
+            is ParseResult.Invalid -> name
+            is ParseResult.Ok -> ParseResult.Ok(UninstallRequest(name.value))
+        }
     }
 
     /** The access code from a login body, sent as JSON or as a form field. Null if there is none. */
@@ -86,8 +105,21 @@ object ApiRequests {
         }
     }
 
-    private fun stringField(json: JsonObject, name: String): String? {
-        val value = json.get(name) ?: return null
-        return if (value.isJsonPrimitive) value.asString else null
+    private fun packageName(json: JsonObject): ParseResult<String> {
+        return when (val field = text(json, "packageName")) {
+            is ParseResult.Invalid -> field
+            is ParseResult.Ok -> {
+                val value = field.value
+                if (value.isNullOrEmpty()) ParseResult.Invalid(PACKAGE_REQUIRED) else ParseResult.Ok(value)
+            }
+        }
+    }
+
+    /** A string field. Missing and null give null; any other type is refused. */
+    private fun text(json: JsonObject, name: String): ParseResult<String?> {
+        val value = json.get(name)
+        if (value == null || value.isJsonNull) return ParseResult.Ok(null)
+        if (value.isJsonPrimitive && value.asJsonPrimitive.isString) return ParseResult.Ok(value.asString)
+        return ParseResult.Invalid("$name must be a string")
     }
 }
