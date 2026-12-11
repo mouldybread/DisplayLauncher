@@ -66,8 +66,9 @@ tasks.register("printVersion") {
     }
 }
 
-// AGP's test-platform tooling (_internal-unified-test-platform-*) resolves Bouncy Castle 1.79 here,
-// and AGP 9.5.3 brings Guava 33.4.0-jre (GHSA-xxph-c9ww-hj94, fixed in 33.7.2).
+// AGP's test-platform tooling (_internal-unified-test-platform-*) resolves Bouncy Castle 1.80.2 here
+// (checked 2026-12-11, see the root build.gradle.kts), and AGP 9.5.3 brings Guava 33.4.0-jre
+// (GHSA-xxph-c9ww-hj94, fixed in 33.7.2).
 // Keep in step with the buildscript pins in the root build.gradle.kts. Neither library is on the
 // app's runtime classpath, so this only touches AGP tooling configurations. The Guava rule only
 // matches the -jre flavor that AGP uses.
@@ -75,7 +76,7 @@ configurations.configureEach {
     resolutionStrategy.eachDependency {
         if (requested.group == "org.bouncycastle" && requested.name.endsWith("-jdk18on")) {
             useVersion("1.87")
-            because("1.79 from AGP is affected by advisories fixed in 1.85")
+            because("1.80.2 from AGP is affected by GHSA-9pwp-9qqc-pr26 and GHSA-qp49-qgx5-5m26, fixed in 1.85 or later")
         }
         if (requested.group == "com.google.guava" && requested.name == "guava" &&
             requested.version?.endsWith("-jre") == true
