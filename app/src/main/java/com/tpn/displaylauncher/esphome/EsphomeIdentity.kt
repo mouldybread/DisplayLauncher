@@ -43,7 +43,7 @@ class EsphomeIdentityStore(
     private val store: TextStore,
     private val random: Random = SecureRandom()
 ) {
-    fun identity(): DeviceIdentity = synchronized(EsphomeStoreLock.lock) {
+    fun identity(): DeviceIdentity = synchronized(LOCK) {
         val name = store.getString(KEY_NAME)?.takeIf { NAME_FORMAT.matches(it) }
             ?: newName().also { store.putString(KEY_NAME, it) }
         val mac = store.getString(KEY_MAC)?.takeIf { MAC_FORMAT.matches(it) }
@@ -70,5 +70,6 @@ class EsphomeIdentityStore(
 
         private val NAME_FORMAT = Regex("display-launcher-[0-9a-f]{4}")
         private val MAC_FORMAT = Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}")
+        private val LOCK = EsphomeStoreLock.LOCK
     }
 }
