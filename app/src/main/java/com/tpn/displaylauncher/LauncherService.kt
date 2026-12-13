@@ -17,6 +17,8 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.tpn.displaylauncher.esphome.EsphomeSettings
+import com.tpn.displaylauncher.esphome.discovery.AndroidDiscovery
+import com.tpn.displaylauncher.esphome.discovery.EsphomeAdvertiser
 import com.tpn.displaylauncher.esphome.entities.LauncherBackend
 import com.tpn.displaylauncher.esphome.server.EsphomeServer
 import com.tpn.displaylauncher.esphome.server.NoiseKeySource
@@ -201,19 +203,24 @@ class LauncherService : Service() {
     }
 
     /**
-     * Creates and starts the ESPHome server. Throws if the port cannot be bound. The connection is
-     * encrypted with the Noise key from the private `remote_access` preferences (made on first
-     * use); the server asks for it at the start of every handshake, so a key that was replaced
-     * applies to the next client. Plaintext is allowed only in a debuggable build (the runtime
-     * check chosen in CP0, because BuildConfig does not exist here), so a release build serves
-     * encrypted clients only and a plaintext client gets ESPHome's reject. The entities use the same
-     * [AppLauncher] as the HTTP routes and read the Remote install setting.
+     * Creates and starts the ESPHome server, then publishes its mDNS record. Throws if the port
+     * cannot be bound, and then nothing is published. The connection is encrypted with the Noise
+     * key from the private `remote_access` preferences (made on first use); the server asks for it
+     * at the start of every handshake, so a key that was replaced applies to the next client.
+     * Plaintext is allowed only in a debuggable build (the runtime check chosen in CP0, because
+     * BuildConfig does not exist here), so a release build serves encrypted clients only and a
+     * plaintext client gets ESPHome's reject. The entities use the same [AppLauncher] as the HTTP
+     * routes and read the Remote install setting.
+     *
+     * The record is published after the port is open and removed before it is closed (CP7), so a
+     * client that finds the device can always connect, and turning the feature off leaves no record.
      */
     private fun startEsphomeServer(): ManagedServer {
         val settings = RemoteSettings.get(applicationContext)
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val identity = settings.esphomeIdentity.identity()
         val server = EsphomeServer.start(
-            identity = settings.esphomeIdentity.identity(),
+            identity = identity,
             port = EsphomeSettings.PORT,
             limits = EsphomeServer.Limits(allowPlaintext = debuggable),
             backend = LauncherBackend(AppLauncher(applicationContext)) { settings.remotePackageOps },
@@ -221,7 +228,21 @@ class LauncherService : Service() {
             log = { message -> Log.w(TAG, message) },
         )
         Log.d(TAG, "ESPHome server started on port ${server.port}")
-        return server
+
+        // Discovery never stops the server: a device that cannot publish its record can still be added by address.
+        val advertiser = try {
+            AndroidDiscovery.advertiser(
+                context = applicationContext,
+                identity = identity,
+                port = server.port,
+                scheduler = HandlerScheduler(handler),
+                log = { message -> Log.i(TAG, message) },
+            )?.also { it.start() }
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Could not publish the mDNS record", e)
+            null
+        }
+        return EsphomeHandle(server, advertiser)
     }
 
     private fun readAsset(path: String): String? = try {
@@ -290,4 +311,23 @@ private class HandlerScheduler(private val handler: Handler) : Scheduler {
 private class WebServerHandle(private val server: LauncherWebServer) : ManagedServer {
     override val isAlive: Boolean get() = server.isAlive
     override fun stop() = server.stop()
+}
+
+/**
+ * The ESPHome server and its mDNS record as one thing to supervise. The record goes first when it
+ * stops, so nothing points at a closed port, and a failure to remove it never keeps the server open.
+ */
+private class EsphomeHandle(
+    private val server: EsphomeServer,
+    private val advertiser: EsphomeAdvertiser?
+) : ManagedServer {
+    override val isAlive: Boolean get() = server.isAlive
+
+    override fun stop() {
+        try {
+            advertiser?.stop()
+        } finally {
+            server.stop()
+        }
+    }
 }
