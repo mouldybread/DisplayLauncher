@@ -5,15 +5,17 @@ name: PR checks
 # mandatory jobs all succeed. No secrets are used; signing stays in build-release.yml.
 #
 # PRs into feature/esphome-integration (#38) get the same checks, except the emulator job
-# (smoke), which runs only on PRs into master. Remove the integration branch from the
-# pull_request branches list when that branch is merged.
+# (smoke), which runs only on PRs into master and on pushes to master. Pushes to the integration
+# branch run the other jobs, so that its commits get a dependency snapshot: dependency review
+# needs one for the PR base, or it reports every existing dependency as new. Remove the
+# integration branch from the pull_request and push branches lists when that branch is merged.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [master, feature/esphome-integration]
   push:
-    branches: [master]
+    branches: [master, feature/esphome-integration]
 
 concurrency:
   group: pr-${{ github.workflow }}-${{ github.ref }}
@@ -88,8 +90,8 @@ jobs:
   smoke:
     name: Android TV smoke test (API ${{ matrix.api-level }})
     # Runs on pushes to master and on non-draft PRs into master. A PR into the integration
-    # branch skips it on purpose (#38); the gate job knows that.
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'master')
+    # branch, and a push to it, skip it on purpose (#38); the gate job knows that.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref == 'master')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # API 29 is the minSdk (#7) and API 34 is the newest image tested. A matrix result is the
@@ -246,14 +248,16 @@ jobs:
     steps:
       # Passes only when every mandatory job succeeded. A skipped job counts as a failure; the
       # message names the failed and skipped jobs and mentions drafts only when the PR is one.
-      # Dependency review only runs on pull requests, so it is ignored on pushes to master.
-      # The one exception: smoke may be skipped on a non-draft PR whose base is not master
-      # (a checkpoint PR into feature/esphome-integration, #38).
+      # Dependency review only runs on pull requests, so it is ignored on pushes.
+      # The exceptions: smoke may be skipped on a non-draft PR whose base is not master (a
+      # checkpoint PR into feature/esphome-integration, #38), and on a push to a branch other
+      # than master (a merge into that integration branch).
       - name: Check required jobs
         env:
           EVENT: ${{ github.event_name }}
           DRAFT: ${{ github.event.pull_request.draft }}
           BASE: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
           BUILD: ${{ needs.build.result }}
           SMOKE: ${{ needs.smoke.result }}
           CODEQL: ${{ needs.codeql.result }}
@@ -276,6 +280,8 @@ jobs:
               skipped)
                 if [ "$name" = "smoke" ] && [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ -n "$BASE" ] && [ "$BASE" != "master" ]; then
                   echo "smoke was skipped on purpose: the PR base is $BASE, not master."
+                elif [ "$name" = "smoke" ] && [ "$EVENT" = "push" ] && [ "$REF" != "refs/heads/master" ]; then
+                  echo "smoke was skipped on purpose: this push is to $REF, not master."
                 else
                   skipped="$skipped $name"
                 fi
