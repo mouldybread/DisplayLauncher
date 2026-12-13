@@ -1,6 +1,8 @@
 package com.tpn.displaylauncher.esphome.server
 
+import com.tpn.displaylauncher.AppInfo
 import com.tpn.displaylauncher.esphome.DeviceIdentity
+import com.tpn.displaylauncher.esphome.entities.FakeBackend
 import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -19,6 +21,9 @@ import org.junit.Test
  * unless exactly the expected number of tests ran and none was skipped. Keep that number in
  * .github/workflows/pr.yml in step with the tests here (2). The build job runs these tests too,
  * without ESPHOME_INTEROP, and they skip there.
+ *
+ * The client script expects the apps Alpha and Beta, and the Remote install setting on (see
+ * esphome_client.py). It sends a launch command for Beta, and the fake backend must record it.
  */
 class EsphomeInteropTest {
     private val identity = DeviceIdentity(name = "dl-interop", macAddress = "02:00:00:00:00:01")
@@ -31,11 +36,18 @@ class EsphomeInteropTest {
     }
 
     @Test
-    fun `the aioesphomeapi client connects, reads the device and disconnects`() {
+    fun `the aioesphomeapi client lists both entities, reads both states and launches an app`() {
         assumeInterop()
-        val server = EsphomeServer.start(identity, 0)
+        val backend = FakeBackend(
+            initialApps = listOf(AppInfo("Alpha", "com.example.alpha"), AppInfo("Beta", "com.example.beta")),
+            initialRemoteInstall = true
+        )
+        val server = EsphomeServer.start(identity, 0, backend = backend)
         try {
             runClient(server)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (backend.launched.isEmpty() && System.nanoTime() < deadline) Thread.sleep(50)
+            assertEquals(listOf("com.example.beta"), backend.launched.toList())
         } finally {
             server.stop()
         }

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 of #38).
+"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 and CP3 of #38).
 
 Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [MODE]
 
 Without a mode it connects over plaintext the way Home Assistant does (with the expected name and
-MAC address checked), reads the API version and the device info, reads the entity list (which must
-be empty: CP2 has no entities), and disconnects.
+MAC address checked), reads the API version and the device info, lists the entities (the Launch app
+select with the options Alpha and Beta, and the Remote install binary sensor), subscribes to states
+and reads both, sends a launch command for the option Beta, and disconnects. The test that starts
+this script checks that the server's fake backend recorded the launch.
 
 With the mode "plaintext-refused" the server is in the release configuration (plaintext not
 allowed). The client must fail to connect, and the script fails if it connects.
@@ -13,10 +15,12 @@ allowed). The client must fail to connect, and the script fails if it connects.
 Exit code 0 means everything matched; any other result is a failure, with the reason on stderr.
 
 The client version is pinned in .github/workflows/pr.yml and in docs/design/esphome.md. The calls
-used here were read in aioesphomeapi v46.34.0: APIClient(address, port, password, client_info=...,
-expected_name=..., expected_mac=..., noise_psk=...), connect(login=True), api_version,
-device_info(), list_entities_services() and disconnect(). If one of them is not as expected, this
-script fails and the message says which one.
+used here were read in aioesphomeapi v46.34.0 (and in Stream Viewer's script for it): APIClient(
+address, port, password, client_info=..., expected_name=..., expected_mac=..., noise_psk=...),
+connect(login=True), api_version, device_info(), list_entities_services(), subscribe_states(),
+select_command() and disconnect(). subscribe_states and select_command may be plain functions or
+coroutines in a given release, so the result is awaited only when it can be awaited. If a call is
+not as expected, this script fails and the message says which one.
 """
 
 import asyncio
@@ -31,12 +35,21 @@ EXPECTED_ESPHOME_VERSION = "2026.11.3"
 EXPECTED_MODEL = "Android app"
 EXPECTED_MANUFACTURER = "Display Launcher"
 
+EXPECTED_OPTIONS = ["Alpha", "Beta"]
+OPTION_TO_LAUNCH = "Beta"
+ENTITY_CATEGORY_DIAGNOSTIC = 2
+
 MODES = ("", "plaintext-refused")
 
 
 def check(condition: bool, message: str) -> None:
     if not condition:
         raise AssertionError(message)
+
+
+async def maybe_await(result) -> None:
+    if inspect.isawaitable(result):
+        await result
 
 
 async def connect(client: APIClient) -> None:
@@ -57,6 +70,63 @@ async def expect_refused(client: APIClient, name: str) -> None:
         await client.disconnect()
     finally:
         raise AssertionError("the client connected, but the server should refuse plaintext")
+
+
+def category_of(entity) -> int:
+    category = entity.entity_category
+    return int(getattr(category, "value", category))
+
+
+async def check_entities(client: APIClient) -> None:
+    entities, services = await client.list_entities_services()
+    check(list(services) == [], f"expected no services, got {services!r}")
+    by_id = {entity.object_id: entity for entity in entities}
+    check(
+        sorted(by_id) == ["launch_app", "remote_install"],
+        f"expected the entities launch_app and remote_install, got {sorted(by_id)}",
+    )
+    check(len(list(entities)) == 2, f"expected 2 entities, got {len(list(entities))}")
+
+    launch = by_id["launch_app"]
+    sensor = by_id["remote_install"]
+    check(type(launch).__name__ == "SelectInfo", f"launch_app is a {type(launch).__name__}")
+    check(type(sensor).__name__ == "BinarySensorInfo", f"remote_install is a {type(sensor).__name__}")
+    check(launch.name == "Launch app", f"launch_app is named {launch.name!r}")
+    check(sensor.name == "Remote install", f"remote_install is named {sensor.name!r}")
+    check(list(launch.options) == EXPECTED_OPTIONS, f"options are {list(launch.options)!r}")
+    check(category_of(launch) == 0, f"launch_app has category {category_of(launch)}")
+    check(
+        category_of(sensor) == ENTITY_CATEGORY_DIAGNOSTIC,
+        f"remote_install has category {category_of(sensor)}",
+    )
+    check(launch.key != sensor.key, "the two entities share a key")
+
+    states = {}
+    both = asyncio.Event()
+
+    def on_state(state) -> None:
+        states[state.key] = state
+        if launch.key in states and sensor.key in states:
+            both.set()
+
+    await maybe_await(client.subscribe_states(on_state))
+    try:
+        await asyncio.wait_for(both.wait(), timeout=10)
+    except asyncio.TimeoutError:
+        raise AssertionError(f"did not get both states in 10 seconds, got {sorted(states)}") from None
+
+    select_state = states[launch.key]
+    sensor_state = states[sensor.key]
+    check(type(select_state).__name__ == "SelectState", f"launch_app state is a {type(select_state).__name__}")
+    check(
+        type(sensor_state).__name__ == "BinarySensorState",
+        f"remote_install state is a {type(sensor_state).__name__}",
+    )
+    check(select_state.missing_state is True, "the Launch app state should be missing")
+    check(sensor_state.missing_state is False, "the Remote install state should not be missing")
+    check(sensor_state.state is True, "Remote install should be on")
+
+    await maybe_await(client.select_command(launch.key, OPTION_TO_LAUNCH))
 
 
 async def run(port: int, name: str, mac: str, mode: str) -> None:
@@ -94,14 +164,12 @@ async def run(port: int, name: str, mac: str, mode: str) -> None:
         check(info.model == EXPECTED_MODEL, f"model is {info.model!r}")
         check(info.manufacturer == EXPECTED_MANUFACTURER, f"manufacturer is {info.manufacturer!r}")
 
-        entities, services = await client.list_entities_services()
-        check(list(services) == [], f"expected no services, got {services!r}")
-        check(list(entities) == [], f"expected no entities, got {entities!r}")
+        await check_entities(client)
     finally:
         await client.disconnect()
 
     check(not client.is_connected, "the client is still connected after disconnect()")
-    print(f"OK: {name} {mac} API {version.major}.{version.minor}")
+    print(f"OK: {name} {mac} API {version.major}.{version.minor}, 2 entities, launch sent")
 
 
 def main() -> int:

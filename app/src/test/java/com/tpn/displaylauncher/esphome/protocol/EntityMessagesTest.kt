@@ -89,7 +89,7 @@ class EntityMessagesTest {
         val payload = bytes(0x0D) + keyBytes + bytes(0x12, 0x04) + ascii("Beta") + bytes(0x18, 0x07) + bytes(0x78, 0x01)
         val expected = SelectCommandRequest(key, "Beta")
         assertEquals(expected, SelectCommandRequest.decode(payload))
-        assertEquals(expected, MessageDecoder.decode(MessageIds.SELECT_COMMAND_ID, payload))
+        assertEquals(expected, MessageDecoder.decode(EntityMessageIds.SELECT_COMMAND, payload))
     }
 
     @Test
@@ -104,8 +104,8 @@ class EntityMessagesTest {
         expectProtocolError { SelectCommandRequest.decode(bytes(0x0D, 0x44, 0x33)) }
         val tooLong = ProtoWriter().fixed32(1, key).string(2, "x".repeat(256), 1000).toByteArray()
         expectProtocolError { SelectCommandRequest.decode(tooLong) }
-        val notUtf8 = bytes(0x0D) + keyBytes + bytes(0x12, 0x01, 0x7F + 0x00)
-        SelectCommandRequest.decode(notUtf8)
+        val notUtf8 = bytes(0x0D) + keyBytes + bytes(0x12, 0x02) + byteArrayOf(0xC3.toByte(), 0x28)
+        expectProtocolError { SelectCommandRequest.decode(notUtf8) }
     }
 
     @Test
