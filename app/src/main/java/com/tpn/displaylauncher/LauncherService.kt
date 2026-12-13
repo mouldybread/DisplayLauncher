@@ -200,19 +200,24 @@ class LauncherService : Service() {
     }
 
     /**
-     * Creates and starts the ESPHome server. Throws if the port cannot be bound. Plaintext is
-     * allowed only in a debuggable build (the runtime check chosen in CP0, because BuildConfig
-     * does not exist here). A release build serves nobody until encryption arrives in CP6. The
-     * entities use the same [AppLauncher] as the HTTP routes and read the Remote install setting.
+     * Creates and starts the ESPHome server. Throws if the port cannot be bound. Encrypted
+     * connections (Noise, CP6) are served with the key kept in the private preferences, made here
+     * if it does not exist yet; the key is asked for again at each handshake, so a new key applies
+     * to the next connection. Plaintext is allowed only in a debuggable build (the runtime check
+     * chosen in CP0, because BuildConfig does not exist here); a release build gives a plaintext
+     * client ESPHome's reject and closes it. The entities use the same [AppLauncher] as the HTTP
+     * routes and read the Remote install setting. Nothing here logs the key.
      */
     private fun startEsphomeServer(): ManagedServer {
         val settings = RemoteSettings.get(applicationContext)
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        settings.esphomeKey.key()
         val server = EsphomeServer.start(
             identity = settings.esphomeIdentity.identity(),
             port = EsphomeSettings.PORT,
             limits = EsphomeServer.Limits(allowPlaintext = debuggable),
             backend = LauncherBackend(AppLauncher(applicationContext)) { settings.remotePackageOps },
+            noiseKey = { settings.esphomeKey.key() },
             log = { message -> Log.w(TAG, message) },
         )
         Log.d(TAG, "ESPHome server started on port ${server.port}")

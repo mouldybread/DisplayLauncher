@@ -64,8 +64,9 @@ class NoiseResponderTest {
 
     @Test
     fun `the prologue is NoiseAPIInit, the size of the hello and the hello`() {
-        assertEquals("4e6f697365415049496e69740000", NoiseResponder.prologue(ByteArray(0)).toHex())
-        assertEquals("4e6f697365415049496e697400030102030".dropLast(1) + "0010203", NoiseResponder.prologue(longHello).toHex())
+        val name = "4e6f697365415049496e6974"
+        assertEquals(name + "0000", NoiseResponder.prologue(ByteArray(0)).toHex())
+        assertEquals(name + "0003" + "010203", NoiseResponder.prologue(longHello).toHex())
     }
 
     @Test
