@@ -376,12 +376,19 @@ class EsphomeAdvertiserTest {
     }
 
     @Test
-    fun `a change after stop does nothing`() {
+    fun `a change after stop schedules nothing and publishes nothing`() {
         val a = advertiser()
-        a.startAndRegister()
+        val first = a.startAndRegister()
         a.stop()
+        // The removal's own timeout may still be pending; a change must add nothing to it.
+        val pendingBefore = scheduler.pending().size
         network.change(NetworkKind.ETHERNET)
+        assertEquals(pendingBefore, scheduler.pending().size)
+        assertTrue(scheduler.pending().none { it.delayMs == 1000L })
+        first.callback.onUnregistered()
         assertTrue(scheduler.pending().isEmpty())
+        assertEquals(1, registrar.all.size)
+        assertEquals(State.STOPPED, a.state)
     }
 
     @Test
