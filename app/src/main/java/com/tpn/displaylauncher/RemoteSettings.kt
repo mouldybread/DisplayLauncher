@@ -41,7 +41,7 @@ class RemoteSettings private constructor(private val prefs: SharedPreferences) {
         }
     )
 
-    /** The text values of the ESPHome identity and key, in the same file. A value of another type is replaced. */
+    /** The text values of ESPHome in the same file. A value of another type is read as missing and replaced. */
     private val esphomeTextStore: TextStore = object : TextStore {
         override fun getString(key: String): String? = try {
             prefs.getString(key, null)
@@ -57,8 +57,8 @@ class RemoteSettings private constructor(private val prefs: SharedPreferences) {
     /** The ESPHome device name and MAC address. */
     val esphomeIdentity: EsphomeIdentityStore = EsphomeIdentityStore(esphomeTextStore)
 
-    /** The ESPHome Noise key (CP6). Never logged; only the route of CP8 returns it. */
-    val esphomeKey: EsphomeKeyStore = EsphomeKeyStore(esphomeTextStore)
+    /** The ESPHome Noise key. It is never logged and never leaves this file except through the key routes (CP8). */
+    val esphomeKeys: EsphomeKeyStore = EsphomeKeyStore(esphomeTextStore)
 
     var webServerEnabled: Boolean
         get() = prefs.getBoolean(KEY_WEB_SERVER, true)
