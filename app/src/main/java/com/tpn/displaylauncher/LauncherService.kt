@@ -17,6 +17,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.tpn.displaylauncher.esphome.EsphomeSettings
+import com.tpn.displaylauncher.esphome.entities.LauncherBackend
 import com.tpn.displaylauncher.esphome.server.EsphomeServer
 
 /**
@@ -201,7 +202,8 @@ class LauncherService : Service() {
     /**
      * Creates and starts the ESPHome server. Throws if the port cannot be bound. Plaintext is
      * allowed only in a debuggable build (the runtime check chosen in CP0, because BuildConfig
-     * does not exist here). A release build serves nobody until encryption arrives in CP6.
+     * does not exist here). A release build serves nobody until encryption arrives in CP6. The
+     * entities use the same [AppLauncher] as the HTTP routes and read the Remote install setting.
      */
     private fun startEsphomeServer(): ManagedServer {
         val settings = RemoteSettings.get(applicationContext)
@@ -210,6 +212,7 @@ class LauncherService : Service() {
             identity = settings.esphomeIdentity.identity(),
             port = EsphomeSettings.PORT,
             limits = EsphomeServer.Limits(allowPlaintext = debuggable),
+            backend = LauncherBackend(AppLauncher(applicationContext)) { settings.remotePackageOps },
             log = { message -> Log.w(TAG, message) },
         )
         Log.d(TAG, "ESPHome server started on port ${server.port}")
