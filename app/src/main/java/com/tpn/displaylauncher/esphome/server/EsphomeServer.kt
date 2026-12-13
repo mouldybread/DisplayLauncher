@@ -2,6 +2,9 @@ package com.tpn.displaylauncher.esphome.server
 
 import com.tpn.displaylauncher.ManagedServer
 import com.tpn.displaylauncher.esphome.DeviceIdentity
+import com.tpn.displaylauncher.esphome.entities.AppListDigest
+import com.tpn.displaylauncher.esphome.entities.AppListWatcher
+import com.tpn.displaylauncher.esphome.entities.AppOptions
 import com.tpn.displaylauncher.esphome.entities.CommandOutcome
 import com.tpn.displaylauncher.esphome.entities.Entity
 import com.tpn.displaylauncher.esphome.entities.EntityBackend
@@ -39,7 +42,7 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The ESPHome native API server (CP2 to CP4 of #38). It has no Android types: what the entities and
+ * The ESPHome native API server (CP2 to CP5 of #38). It has no Android types: what the entities and
  * the service read and do comes from an [EntityBackend], and with none the entity list is empty and
  * there is no service. Encryption is CP6.
  *
@@ -51,6 +54,15 @@ import java.util.concurrent.ConcurrentHashMap
  * not polled). After it subscribes it gets every state at once, and then a state again whenever it
  * changes. States are compared about every [Limits.statePollMs] and after each command. A command
  * is looked up in the list that client was given. There is no answer message for a command.
+ *
+ * App list changes (CP5): a client reads the entity list once, so it would keep an old select. While
+ * at least one client is subscribed, about every [Limits.appCheckMs] the server reads the app list
+ * and compares its digest with the one each subscribed client was given. A client with an old list
+ * is sent a DisconnectRequest, which makes Home Assistant reconnect and read the new list; one that
+ * has not answered after [CLOSE_GRACE_MS] is closed. [AppListWatcher] only acts on a list that has
+ * been the same on two checks, and closes at most once per [Limits.closeIntervalMs], so many
+ * installs in a row reconnect the client about once. A client that listed but has not subscribed
+ * is left alone. The app list is not read when nobody is subscribed.
  *
  * Services: the list ends with the services, then the end marker. The services do not depend on
  * the client's entity list, so a call is accepted whether or not the client listed. A call for an
@@ -94,7 +106,11 @@ class EsphomeServer private constructor(
         /** Whether a client may talk in plaintext. Release builds set this to false. */
         val allowPlaintext: Boolean = true,
         /** How often the states are compared. */
-        val statePollMs: Int = 1_000
+        val statePollMs: Int = 1_000,
+        /** How often the app list is read while a client is subscribed. */
+        val appCheckMs: Int = 5_000,
+        /** The shortest time between two closes caused by a change of the app list. */
+        val closeIntervalMs: Long = AppListWatcher.DEFAULT_MIN_CLOSE_INTERVAL_MS
     )
 
     val port: Int get() = serverSocket.localPort
@@ -102,6 +118,7 @@ class EsphomeServer private constructor(
     private val services: List<UserService> = backend?.let { LauncherServices.build(it) } ?: emptyList()
     private val clients: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val sessions = ConcurrentHashMap<Socket, Session>()
+    private val watcher = AppListWatcher(limits.closeIntervalMs)
 
     @Volatile
     private var stopped = false
@@ -160,8 +177,10 @@ class EsphomeServer private constructor(
         }
     }
 
-    /** Compares the states of every subscribed client and sends what changed. */
+    /** Compares the states of every subscribed client and sends what changed; every so often it checks the app list. */
     private fun stateLoop() {
+        val checkEveryNanos = limits.appCheckMs * 1_000_000L
+        var nextAppCheck = System.nanoTime() + checkEveryNanos
         while (!stopped) {
             try {
                 Thread.sleep(limits.statePollMs.toLong())
@@ -169,7 +188,34 @@ class EsphomeServer private constructor(
                 return
             }
             for (session in sessionsSnapshot()) session.publishQuietly()
+            if (System.nanoTime() >= nextAppCheck) {
+                nextAppCheck = System.nanoTime() + checkEveryNanos
+                checkAppListQuietly()
+            }
         }
+    }
+
+    /** A failure of the check is logged and never stops the state thread. */
+    private fun checkAppListQuietly() {
+        try {
+            checkAppList()
+        } catch (e: RuntimeException) {
+            log("The app list check failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun checkAppList() {
+        val backend = backend ?: return
+        val given = HashMap<Session, String>()
+        for (session in sessionsSnapshot()) {
+            val digest = session.subscribedDigest()
+            if (digest != null) given[session] = digest
+        }
+        if (given.isEmpty()) return
+        val current = AppListDigest.of(AppOptions.build(backend.apps()))
+        val stale = watcher.staleClients(current, given)
+        for (session in stale) session.askToReconnect()
+        if (stale.isNotEmpty()) log("The app list changed: ${stale.size} client(s) were asked to reconnect")
     }
 
     private fun serve(socket: Socket) {
@@ -294,6 +340,12 @@ class EsphomeServer private constructor(
         private var subscribed = false
         private val lastSent = HashMap<Int, ByteArray>()
 
+        /** The digest of the app list this client was last given, or null before it has listed. */
+        private var listedDigest: String? = null
+
+        /** Set when the client was asked to reconnect; it gets no more states. */
+        private var closingSince: Long? = null
+
         fun send(message: Message) = synchronized(lock) { write(message) }
 
         private fun write(message: Message) {
@@ -307,6 +359,7 @@ class EsphomeServer private constructor(
             if (built != null && built.appListCut) log("The app list was cut to fit one frame")
             synchronized(lock) {
                 entities = built?.entities ?: emptyList()
+                listedDigest = built?.appDigest
                 lastSent.clear()
                 for (entity in entities) write(entity.info())
                 for (service in services) write(service.info())
@@ -321,6 +374,27 @@ class EsphomeServer private constructor(
             publishLocked()
         }
 
+        /**
+         * The digest of the list this client holds, for a client that has listed, subscribed and
+         * has not been asked to reconnect. Any other client is not checked.
+         */
+        fun subscribedDigest(): String? = synchronized(lock) {
+            if (subscribed && closingSince == null) listedDigest else null
+        }
+
+        /** Sends a DisconnectRequest. The client answers and closes; [publishQuietly] closes it if it does not. */
+        fun askToReconnect() {
+            try {
+                synchronized(lock) {
+                    if (closingSince != null) return
+                    closingSince = System.nanoTime()
+                    write(DisconnectRequest())
+                }
+            } catch (e: IOException) {
+                closeQuietly(socket)
+            }
+        }
+
         fun command(message: EntityCommand) {
             val entity = synchronized(lock) { entities.firstOrNull { it.key == message.key } }
             val outcome = entity?.command(message) ?: CommandOutcome.IGNORED
@@ -333,6 +407,10 @@ class EsphomeServer private constructor(
         /** The state thread's entry: a failure closes this client and never stops the thread. */
         fun publishQuietly() {
             try {
+                if (closeGraceOver()) {
+                    closeQuietly(socket)
+                    return
+                }
                 publish()
             } catch (e: IOException) {
                 closeQuietly(socket)
@@ -342,8 +420,13 @@ class EsphomeServer private constructor(
             }
         }
 
+        private fun closeGraceOver(): Boolean = synchronized(lock) {
+            val since = closingSince
+            since != null && System.nanoTime() - since > CLOSE_GRACE_MS * 1_000_000L
+        }
+
         private fun publishLocked() {
-            if (!subscribed) return
+            if (!subscribed || closingSince != null) return
             for (entity in entities) {
                 val message = entity.state() ?: continue
                 val bytes = message.encode()
@@ -367,6 +450,9 @@ class EsphomeServer private constructor(
     companion object {
         private const val DRAIN_TIMEOUT_MS = 200
         private const val DRAIN_LIMIT_BYTES = 64 * 1024
+
+        /** How long a client has to answer a DisconnectRequest before the server closes it. */
+        const val CLOSE_GRACE_MS = 2_000L
 
         /**
          * Binds the port and starts accepting. Port 0 picks a free port (see [port]). Throws an

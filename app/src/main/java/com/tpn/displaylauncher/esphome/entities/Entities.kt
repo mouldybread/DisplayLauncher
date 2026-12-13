@@ -20,7 +20,11 @@ import com.tpn.displaylauncher.esphome.protocol.SelectStateResponse
  * Any function may be called from any thread.
  */
 interface EntityBackend {
-    /** The launchable apps, as `GET /api/apps` lists them. This queries the package manager, so it is not polled. */
+    /**
+     * The launchable apps, as `GET /api/apps` lists them. This queries the package manager, so it
+     * is read when a client lists and about every few seconds while a client is subscribed (CP5),
+     * never more often.
+     */
     fun apps(): List<AppInfo>
 
     /** The Remote install setting, as `GET /api/settings` reports it (remotePackageOps). Cheap; read about once a second. */
@@ -125,8 +129,9 @@ class SelectEntity(
  * Turns the app list into select options. An option is the app's name. When two apps share a name,
  * each becomes `Name (package.name)`, so every option is unique. An empty name, a name that is too
  * long or one that clashes falls back to the package name. The options together are kept under
- * [MAX_OPTIONS_BYTES], so the list message always fits in one frame; apps after the cut are left
- * out (CP5 decides what to do about a very large list).
+ * [MAX_OPTIONS_BYTES], so the list message always fits in one frame. Apps after the cut are left
+ * out and the list is marked cut, which the server logs (CP5 keeps the cut: see
+ * docs/design/esphome-applist.md).
  */
 object AppOptions {
     /** What one option adds to the message besides its text: the tag and the length. */
@@ -171,7 +176,8 @@ object AppOptions {
 
 /** Builds the entities of the design note (docs/design/esphome-entities.md) for one backend. */
 class EntityCatalog(private val backend: EntityBackend) {
-    class Built(val entities: List<Entity>, val appListCut: Boolean)
+    /** [appDigest] is the [AppListDigest] of the app list these entities were built from. */
+    class Built(val entities: List<Entity>, val appListCut: Boolean, val appDigest: String)
 
     /** Reads the app list now, so a client gets the apps that are installed when it lists. */
     fun build(): Built {
@@ -189,6 +195,6 @@ class EntityCatalog(private val backend: EntityBackend) {
                 backend.remoteInstallEnabled()
             }
         )
-        return Built(entities, apps.cut)
+        return Built(entities, apps.cut, AppListDigest.of(apps))
     }
 }
