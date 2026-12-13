@@ -3,7 +3,9 @@ package com.tpn.displaylauncher
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.tpn.displaylauncher.esphome.EsphomeIdentityStore
 import com.tpn.displaylauncher.esphome.EsphomeSettings
+import com.tpn.displaylauncher.esphome.TextStore
 import java.security.SecureRandom
 
 /**
@@ -34,6 +36,21 @@ class RemoteSettings private constructor(private val prefs: SharedPreferences) {
 
             override fun putBoolean(key: String, value: Boolean) {
                 prefs.edit { putBoolean(key, value) }
+            }
+        }
+    )
+
+    /** The ESPHome device name and MAC address, in the same file. A value of another type is replaced. */
+    val esphomeIdentity: EsphomeIdentityStore = EsphomeIdentityStore(
+        object : TextStore {
+            override fun getString(key: String): String? = try {
+                prefs.getString(key, null)
+            } catch (e: ClassCastException) {
+                null
+            }
+
+            override fun putString(key: String, value: String) {
+                prefs.edit { putString(key, value) }
             }
         }
     )
