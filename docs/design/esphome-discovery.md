@@ -44,7 +44,7 @@ Read in `esphome/components/mdns/mdns_component.cpp` at the tag `2026.11.3` (`co
 | `project_name`, `project_version` | With an ESPHome project | Not sent |
 | `package_import_url` | With dashboard import | Not sent |
 
-The issue says not to send records that describe an ESP build. `config_hash`, `platform` and `board` are the three ESPHome always or usually sends that this record leaves out. Tools that list ESPHome devices (`aioesphomeapi-discover` prints a platform and a board column) will show them empty. Home Assistant's own flow, as read below, does not use them.
+The issue says not to send records that describe an ESP build. `config_hash`, `platform` and `board` are the three that ESPHome always or usually sends and that this record leaves out. Tools that list ESPHome devices may show them empty. Home Assistant's own flow, as read below, does not use them.
 
 ## What Home Assistant does with the record
 
@@ -60,7 +60,7 @@ Read in `homeassistant/components/esphome/config_flow.py` on the `dev` branch on
 
 ## Instance name and name clashes
 
-The device name is made once and kept, so the instance name is the same after a restart. If another device on the network already has that instance name, the system publishes ours under another name (it adds a number) and reports the name it used. The advertiser keeps that name and logs that it changed. The instance name is not what Home Assistant uses to name the device, so a changed instance name does not change what Home Assistant shows, and the MAC address in the record, not the name, is the identity.
+The device name is made once and kept, so the instance name is the same after a restart. If another device on the network already has that instance name, the system may publish ours under another name and report the name it used. The advertiser keeps whatever name it is told and logs that it changed. The instance name is not what Home Assistant uses to name the device, and the MAC address in the record, not the name, is the identity.
 
 ## Lifecycle
 
@@ -73,7 +73,7 @@ The record is a part of the ESPHome server's life in `LauncherService`:
 `EsphomeAdvertiser` (no Android types) keeps the record in step:
 
 - **Start and stop.** `start()` registers once and never twice. `stop()` is safe at any time and any number of times, also before the registration has finished: the record is removed when the system says it exists, and nothing is published afterwards. A start after a stop does nothing; the supervisor makes a new one.
-- **Network changes.** The default network is watched (`ConnectivityManager.registerDefaultNetworkCallback`, which needs `ACCESS_NETWORK_STATE`). When the network or its kind changes, the record is removed and published again, made from the network the device is on at that moment. Changes within one second make one restart. A restart asked for while a registration is in flight waits for it. Android's first callback after the watch starts is the baseline and does not count as a change, and the many capability updates of one network (signal strength) are not changes. Publishing again for a change to another network of the same kind is deliberate: services registered with the system's mDNS daemon have been seen to stop being answered after a switch of Wi-Fi network.
+- **Network changes.** The default network is watched (`ConnectivityManager.registerDefaultNetworkCallback`, which needs `ACCESS_NETWORK_STATE`). When the network or its kind changes, the record is removed and published again, made from the network the device is on at that moment. Changes within one second make one restart. A restart asked for while a registration is in flight waits for it. Android's first callback after the watch starts is the baseline and does not count as a change, and the many capability updates of one network (signal strength) are not changes. A change to another network of the same kind also publishes again, because the issue asks for a new registration whenever the network changes; whether the system's own record would have survived that switch is not known here and is part of the real-network check in CP9.
 - **Failures.** A registration that fails is tried again after 5 seconds, then 10, 20, 40 and 80, and that stays at 80 seconds until `stop()`. The delay starts again after a success. If the removal of an old record is not confirmed within 3 seconds, the advertiser goes on with the new one and logs it.
 - **Threads.** The system's callbacks, the scheduler and the service all enter under one lock, and a callback of a registration that is no longer the current one is ignored.
 - **Logs.** Only a state, an error code or a class name. Never a name, a MAC address or a record value (a test checks the log against every value).
@@ -92,5 +92,5 @@ The advertiser and the record were written for this app from the `NsdManager` an
 
 - That Home Assistant finds the device and what it shows for the name. The SRV host name is Android's own. This is CP9.
 - That `NsdManager` on Android 10 and later answers queries for the record on the network, and that the record follows a switch between Wi-Fi and Ethernet. CP9 on a real TV.
-- That a name clash on a real network is reported by the system as described. The advertiser's handling is tested with a fake.
+- That a name clash on a real network is reported by the system as the advertiser expects. The advertiser's handling is tested with a fake.
 - The Android adapters and the permission have only been through the build.
