@@ -19,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import com.tpn.displaylauncher.esphome.EsphomeSettings
 import com.tpn.displaylauncher.esphome.entities.LauncherBackend
 import com.tpn.displaylauncher.esphome.server.EsphomeServer
+import com.tpn.displaylauncher.esphome.server.NoiseKeySource
 
 /**
  * Foreground service that keeps the web server and the ESPHome server running. Each server's
@@ -200,10 +201,13 @@ class LauncherService : Service() {
     }
 
     /**
-     * Creates and starts the ESPHome server. Throws if the port cannot be bound. Plaintext is
-     * allowed only in a debuggable build (the runtime check chosen in CP0, because BuildConfig
-     * does not exist here). A release build serves nobody until encryption arrives in CP6. The
-     * entities use the same [AppLauncher] as the HTTP routes and read the Remote install setting.
+     * Creates and starts the ESPHome server. Throws if the port cannot be bound. The connection is
+     * encrypted with the Noise key from the private `remote_access` preferences (made on first
+     * use); the server asks for it at the start of every handshake, so a key that was replaced
+     * applies to the next client. Plaintext is allowed only in a debuggable build (the runtime
+     * check chosen in CP0, because BuildConfig does not exist here), so a release build serves
+     * encrypted clients only and a plaintext client gets ESPHome's reject. The entities use the same
+     * [AppLauncher] as the HTTP routes and read the Remote install setting.
      */
     private fun startEsphomeServer(): ManagedServer {
         val settings = RemoteSettings.get(applicationContext)
@@ -213,6 +217,7 @@ class LauncherService : Service() {
             port = EsphomeSettings.PORT,
             limits = EsphomeServer.Limits(allowPlaintext = debuggable),
             backend = LauncherBackend(AppLauncher(applicationContext)) { settings.remotePackageOps },
+            noiseKey = NoiseKeySource { settings.esphomeKeys.getOrCreate() },
             log = { message -> Log.w(TAG, message) },
         )
         Log.d(TAG, "ESPHome server started on port ${server.port}")

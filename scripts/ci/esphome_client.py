@@ -1,25 +1,33 @@
 #!/usr/bin/env python3
-"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP5 of #38).
+"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP6 of #38).
 
 Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [MODE]
 
-Without a mode it connects over plaintext the way Home Assistant does (with the expected name and
-MAC address checked), reads the API version and the device info, lists the entities (the Launch app
-select with the options Alpha and Beta, the Remote install binary sensor) and the service
-launch_app, subscribes to states and reads both, sends a launch command for the option Beta, calls
-the service launch_app for com.example.alpha, and calls it again with an empty package name (which
-the server must refuse).
+The Noise key comes from the environment variable ESPHOME_NOISE_KEY (the base64 text of the 32
+bytes), not from the command line, so it is not in a process list.
+
+Without a mode it connects over the encrypted connection the way Home Assistant does (with the
+expected name and MAC address checked), reads the API version and the device info, lists the
+entities (the Launch app select with the options Alpha and Beta, the Remote install binary sensor)
+and the service launch_app, subscribes to states and reads both, sends a launch command for the
+option Beta, calls the service launch_app for com.example.alpha, and calls it again with an empty
+package name (which the server must refuse).
 
 Then (CP5) it prints the line READY and waits for the server to disconnect it. The test that starts
 this script reads that line and adds the app Gamma to the fake backend; the server must notice,
 and ask the subscribed client to reconnect. The script then connects again, lists the entities, and
-checks that the select now has the options Alpha, Beta and Gamma. It disconnects.
+checks that the select now has the options Alpha, Beta and Gamma.
+
+Last (CP6) it connects with a key that is wrong in one byte. The server must refuse it, and the
+client must report it as a wrong key (InvalidEncryptionKeyAPIError), which is what Home Assistant
+shows the user.
 
 The test that starts this script checks that the server's fake backend recorded exactly the two
 launches, Beta and then Alpha.
 
 With the mode "plaintext-refused" the server is in the release configuration (plaintext not
-allowed). The client must fail to connect, and the script fails if it connects.
+allowed) and has a key. The client connects without a key. It must fail to connect, and the script
+fails if it connects.
 
 Exit code 0 means everything matched; any other result is a failure, with the reason on stderr.
 
@@ -35,7 +43,9 @@ script fails and the message says which one.
 """
 
 import asyncio
+import base64
 import inspect
+import os
 import sys
 
 from aioesphomeapi import APIClient
@@ -54,6 +64,8 @@ SERVICE_ARGUMENT = "package_name"
 PACKAGE_TO_LAUNCH = "com.example.alpha"
 ENTITY_CATEGORY_DIAGNOSTIC = 2
 DISCONNECT_WAIT_SECONDS = 40
+KEY_VARIABLE = "ESPHOME_NOISE_KEY"
+WRONG_KEY_ERROR = "InvalidEncryptionKeyAPIError"
 
 MODES = ("", "plaintext-refused")
 
@@ -68,7 +80,20 @@ async def maybe_await(result) -> None:
         await result
 
 
-def make_client(port: int, name: str, mac: str) -> APIClient:
+def key_from_environment() -> str:
+    key = os.environ.get(KEY_VARIABLE, "")
+    check(len(key) == 44, f"{KEY_VARIABLE} must hold the 44 character key")
+    check(len(base64.b64decode(key, validate=True)) == 32, f"{KEY_VARIABLE} is not 32 bytes")
+    return key
+
+
+def wrong_key(key: str) -> str:
+    raw = bytearray(base64.b64decode(key, validate=True))
+    raw[0] ^= 0x01
+    return base64.b64encode(bytes(raw)).decode("ascii")
+
+
+def make_client(port: int, name: str, mac: str, noise_psk) -> APIClient:
     return APIClient(
         "127.0.0.1",
         port,
@@ -76,7 +101,7 @@ def make_client(port: int, name: str, mac: str) -> APIClient:
         client_info="esphome-interop-test",
         expected_name=name,
         expected_mac=mac.replace(":", "").lower(),
-        noise_psk=None,
+        noise_psk=noise_psk,
     )
 
 
@@ -188,8 +213,8 @@ async def wait_for_disconnect(client: APIClient) -> None:
         await asyncio.sleep(0.2)
 
 
-async def check_new_list(port: int, name: str, mac: str) -> None:
-    client = make_client(port, name, mac)
+async def check_new_list(port: int, name: str, mac: str, key: str) -> None:
+    client = make_client(port, name, mac, key)
     await connect(client)
     try:
         entities, services = await client.list_entities_services()
@@ -205,12 +230,42 @@ async def check_new_list(port: int, name: str, mac: str) -> None:
         await client.disconnect()
 
 
+def error_names(error: BaseException) -> list:
+    """The class names of an error and of what caused it, so a wrapped error is still found."""
+    names = []
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        names.append(type(current).__name__)
+        current = current.__cause__ or current.__context__
+    return names
+
+
+async def check_wrong_key(port: int, name: str, mac: str, key: str) -> None:
+    client = make_client(port, name, mac, wrong_key(key))
+    try:
+        await connect(client)
+    except Exception as error:  # noqa: BLE001 - the class is checked below
+        check(
+            WRONG_KEY_ERROR in error_names(error),
+            f"a wrong key gave {error_names(error)}, expected {WRONG_KEY_ERROR}",
+        )
+        print(f"OK: a wrong key was reported as {WRONG_KEY_ERROR}")
+        return
+    try:
+        await client.disconnect()
+    finally:
+        raise AssertionError("the client connected with a wrong key")
+
+
 async def run(port: int, name: str, mac: str, mode: str) -> None:
-    client = make_client(port, name, mac)
     if mode == "plaintext-refused":
-        await expect_refused(client, name)
+        await expect_refused(make_client(port, name, mac, None), name)
         return
 
+    key = key_from_environment()
+    client = make_client(port, name, mac, key)
     await connect(client)
     try:
         check(client.is_connected, "the client is not connected after connect()")
@@ -240,10 +295,11 @@ async def run(port: int, name: str, mac: str, mode: str) -> None:
     finally:
         await client.disconnect()
 
-    await check_new_list(port, name, mac)
+    await check_new_list(port, name, mac, key)
+    await check_wrong_key(port, name, mac, key)
     print(
-        f"OK: {name} {mac} API {version.major}.{version.minor}, 2 entities, 1 service, 2 launches sent, "
-        "reconnected after the app list changed"
+        f"OK: {name} {mac} API {version.major}.{version.minor}, encrypted, 2 entities, 1 service, "
+        "2 launches sent, reconnected after the app list changed, a wrong key refused"
     )
 
 

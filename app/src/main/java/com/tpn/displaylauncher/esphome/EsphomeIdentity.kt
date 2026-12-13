@@ -36,7 +36,8 @@ data class DeviceIdentity(
  * so it cannot clash with a real device. A stored value that is not in that form is replaced.
  *
  * The service and the web routes each reach the same preferences, so the lock is shared by every
- * store object in the process: a read followed by a write must not interleave.
+ * store object in the process, the key store included ([EsphomeStoreLock]): a read followed by a
+ * write must not interleave.
  */
 class EsphomeIdentityStore(
     private val store: TextStore,
@@ -69,6 +70,6 @@ class EsphomeIdentityStore(
 
         private val NAME_FORMAT = Regex("display-launcher-[0-9a-f]{4}")
         private val MAC_FORMAT = Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}")
-        private val LOCK = Any()
+        private val LOCK = EsphomeStoreLock.LOCK
     }
 }

@@ -12,6 +12,10 @@ import com.tpn.displaylauncher.esphome.entities.EntityCatalog
 import com.tpn.displaylauncher.esphome.entities.LauncherServices
 import com.tpn.displaylauncher.esphome.entities.ServiceOutcome
 import com.tpn.displaylauncher.esphome.entities.UserService
+import com.tpn.displaylauncher.esphome.noise.NoiseHandshakeException
+import com.tpn.displaylauncher.esphome.noise.NoiseKey
+import com.tpn.displaylauncher.esphome.noise.NoiseResponder
+import com.tpn.displaylauncher.esphome.noise.X25519
 import com.tpn.displaylauncher.esphome.protocol.DeviceCapabilitiesRequest
 import com.tpn.displaylauncher.esphome.protocol.DeviceCapabilitiesResponse
 import com.tpn.displaylauncher.esphome.protocol.DeviceInfoRequest
@@ -28,12 +32,12 @@ import com.tpn.displaylauncher.esphome.protocol.Message
 import com.tpn.displaylauncher.esphome.protocol.MessageDecoder
 import com.tpn.displaylauncher.esphome.protocol.PingRequest
 import com.tpn.displaylauncher.esphome.protocol.PingResponse
-import com.tpn.displaylauncher.esphome.protocol.PlainFrameReader
 import com.tpn.displaylauncher.esphome.protocol.PlainFrames
 import com.tpn.displaylauncher.esphome.protocol.ProtocolException
 import com.tpn.displaylauncher.esphome.protocol.SubscribeStatesRequest
 import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 import java.io.PushbackInputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -42,13 +46,27 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The ESPHome native API server (CP2 to CP5 of #38). It has no Android types: what the entities and
+ * The ESPHome native API server (CP2 to CP6 of #38). It has no Android types: what the entities and
  * the service read and do comes from an [EntityBackend], and with none the entity list is empty and
- * there is no service. Encryption is CP6.
+ * there is no service.
  *
  * A client must open with a hello. After that it can ask for the device info and the
  * capabilities, ping, list the entities, subscribe to states, send a command or a service call and
  * disconnect. A message with an id this server does not know is ignored, as ESPHome does.
+ *
+ * Encryption (CP6): the first byte of a connection says how it speaks. 0x01 is the Noise
+ * handshake `Noise_NNpsk0_25519_ChaChaPoly_SHA256` with the key from [NoiseKeySource], and every
+ * later message is encrypted. 0x00 is plaintext, served only when [Limits.allowPlaintext] is true
+ * (debug builds and tests). When a key source is set, a client that speaks anything else gets
+ * ESPHome's reject frame for a bad indicator byte and is closed: a plaintext client when plaintext
+ * is not allowed, and a client that starts with any other byte (an HTTP request, say). A wrong
+ * key, a hello or message that is too large, an empty or malformed handshake message all get the
+ * reject frame with ESPHome's own text and the connection ends; the text says nothing more than
+ * that. Without a key source there is no encryption and an encrypted client is closed without an
+ * answer, as is a client of an unusable key (missing, all zero or the wrong size). The key is read
+ * at the start of each handshake, never logged, and wiped from the array this server was given as
+ * soon as the handshake has used it. [disconnectClients] closes every client at once, for a key
+ * that was just replaced.
  *
  * Entities: a client gets the list that is current when it asks for it (the app list is read then,
  * not polled). After it subscribes it gets every state at once, and then a state again whenever it
@@ -70,30 +88,28 @@ import java.util.concurrent.ConcurrentHashMap
  * side effect and the connection stays open; a call whose message is not valid closes it. There is
  * no answer message for a call.
  *
- * Plaintext is served only when [Limits.allowPlaintext] is true (debug builds and tests). Until
- * the encrypted frame exists, a server with it false serves nobody.
- *
- * A client is closed, without being told why, when it: sends anything but a hello first, sends a
- * second hello, sends a frame that is not valid or too large, sends a payload that is not valid
- * for a message it knows, goes silent for longer than the limits allow, speaks anything but a
- * plaintext frame, or arrives when [Limits.maxClients] are already connected. The timeouts are per
- * read, so a client that sends one byte at a time can hold a slot; with a few slots and a local
- * network that is accepted. A client that stops reading can hold up the state thread, and with it
- * the states of the other clients, until the system closes its connection; this is accepted for
- * the same reason.
+ * A client is closed, without being told why unless a reject frame is described above, when it:
+ * sends anything but a hello first, sends a second hello, sends a frame that is not valid or too
+ * large, sends a payload that is not valid for a message it knows, sends an encrypted frame that
+ * does not authenticate or repeats one, goes silent for longer than the limits allow, or arrives
+ * when [Limits.maxClients] are already connected. The timeouts are per read, so a client that sends
+ * one byte at a time can hold a slot; with a few slots and a local network that is accepted. A
+ * client that stops reading can hold up the state thread, and with it the states of the other
+ * clients, until the system closes its connection; this is accepted for the same reason.
  *
  * When the server ends a connection it shuts down its own side first and reads what the client
  * still sends for up to 200 ms before it closes, so that a last frame is not lost to a reset.
  *
  * It is a [ManagedServer], so the service restarts it with a [com.tpn.displaylauncher.ServerSupervisor]:
  * [isAlive] turns false if the listener dies, and [start] throws when the port is busy. The log
- * never holds what a client sent, an option text or a package name.
+ * never holds what a client sent, a key, an option text or a package name.
  */
 class EsphomeServer private constructor(
     private val serverSocket: ServerSocket,
     private val identity: DeviceIdentity,
     private val limits: Limits,
     private val backend: EntityBackend?,
+    private val noiseKey: NoiseKeySource?,
     private val log: (String) -> Unit
 ) : ManagedServer {
 
@@ -141,6 +157,18 @@ class EsphomeServer private constructor(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         }
+    }
+
+    /**
+     * Closes every connected client at once, including one that is still in its handshake, and
+     * returns how many there were. The server keeps listening. It is for a key that was just
+     * replaced: save the new key first, then call this, so a client that comes back is held to the
+     * new key.
+     */
+    fun disconnectClients(): Int {
+        val connected = clientsSnapshot()
+        for (socket in connected) closeQuietly(socket)
+        return connected.size
     }
 
     /**
@@ -214,8 +242,10 @@ class EsphomeServer private constructor(
         if (given.isEmpty()) return
         val current = AppListDigest.of(AppOptions.build(backend.apps()))
         val stale = watcher.staleClients(current, given)
-        for (session in stale) session.askToReconnect()
+        // Logged before the clients are asked: a client answers at once, and whoever watches the log
+        // for the decision must not have to wait for the last one to be written to.
         if (stale.isNotEmpty()) log("The app list changed: ${stale.size} client(s) were asked to reconnect")
+        for (session in stale) session.askToReconnect()
     }
 
     private fun serve(socket: Socket) {
@@ -226,17 +256,30 @@ class EsphomeServer private constructor(
             val first = input.read()
             if (first == -1) return
             input.unread(first)
-            if (first != PlainFrames.INDICATOR) {
-                log("A client was closed: it did not start with a plaintext frame")
-                return
+
+            val transport: FrameTransport = when {
+                first == PlainFrames.INDICATOR -> {
+                    if (!limits.allowPlaintext) {
+                        // With a key, a plaintext client is told what ESPHome tells it, then closed.
+                        if (noiseKey != null) sendReject(socket, NoiseFrames.REJECT_BAD_INDICATOR)
+                        log("A client was closed: plaintext is not allowed")
+                        return
+                    }
+                    PlainTransport(input)
+                }
+                first == NoiseFrames.INDICATOR && noiseKey != null ->
+                    noiseHandshake(socket, input, noiseKey) ?: return
+                else -> {
+                    // Any other byte, or Noise when there is no key to answer it with. ESPHome with a
+                    // key rejects every indicator that is not 0x01; without a key there is nothing to say.
+                    if (noiseKey != null) sendReject(socket, NoiseFrames.REJECT_BAD_INDICATOR)
+                    log("A client was closed: it did not start with a plaintext frame")
+                    return
+                }
             }
-            if (!limits.allowPlaintext) {
-                log("A client was closed: plaintext is not allowed")
-                return
-            }
-            val session = Session(socket)
+
+            val session = Session(socket, transport)
             sessions[socket] = session
-            val reader = PlainFrameReader(input)
             val info = DeviceInfoResponse(
                 name = identity.name,
                 macAddress = identity.macAddress,
@@ -247,7 +290,7 @@ class EsphomeServer private constructor(
             )
             var ready = false
             while (true) {
-                val frame = reader.read() ?: break
+                val frame = transport.read() ?: break
                 val message = MessageDecoder.decode(frame.type, frame.payload)
                 if (!ready) {
                     if (message !is HelloRequest) {
@@ -273,6 +316,82 @@ class EsphomeServer private constructor(
             sessions.remove(socket)
             clients.remove(socket)
             drainAndClose(socket)
+        }
+    }
+
+    /**
+     * The Noise handshake as the responder, in ESPHome's order: the client's hello, our hello with
+     * the name and MAC address, the client's handshake message, our answer. Returns the transport
+     * for the encrypted connection, or null when the client was refused or closed (already
+     * answered and logged). Every size is checked before the bytes are read.
+     */
+    private fun noiseHandshake(socket: Socket, input: InputStream, source: NoiseKeySource): FrameTransport? {
+        val out = socket.getOutputStream()
+        val key = source.key()
+        if (key == null) {
+            log("A client was closed: there is no key")
+            return null
+        }
+        if (key.size != NoiseKey.BYTES || X25519.isAllZero(key)) {
+            key.fill(0)
+            log("A client was closed: the encryption key is not usable")
+            return null
+        }
+        try {
+            val hello = readHandshakeFrame(input)
+            val responder = try {
+                NoiseResponder(key, hello)
+            } finally {
+                key.fill(0)
+            }
+            out.write(NoiseFrames.serverHello(identity.name, identity.macAddress))
+            out.flush()
+
+            val frame = readHandshakeFrame(input)
+            if (frame.isEmpty()) throw HandshakeRejected(NoiseFrames.REJECT_EMPTY)
+            if (frame[0].toInt() != NoiseFrames.STATUS_OK) throw HandshakeRejected(NoiseFrames.REJECT_BAD_STATUS)
+            responder.readMessage(frame.copyOfRange(1, frame.size))
+            val answer = responder.writeMessage()
+            out.write(NoiseFrames.frame(byteArrayOf(NoiseFrames.STATUS_OK.toByte()) + answer))
+            out.flush()
+            return NoiseFrameTransport(input, responder.split())
+        } catch (e: HandshakeRejected) {
+            key.fill(0)
+            sendReject(socket, e.text)
+            log("A client was closed: its handshake was refused")
+            return null
+        } catch (e: NoiseHandshakeException) {
+            val text = when (e.reason) {
+                NoiseHandshakeException.Reason.MAC_FAILURE -> NoiseFrames.REJECT_MAC_FAILURE
+                NoiseHandshakeException.Reason.BAD_MESSAGE,
+                NoiseHandshakeException.Reason.BAD_KEY_EXCHANGE -> NoiseFrames.REJECT_HANDSHAKE_ERROR
+            }
+            sendReject(socket, text)
+            log("A client was closed: its handshake failed (${e.reason.name.lowercase()})")
+            return null
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /** One handshake frame: the indicator, the size (at most 128) and that many bytes. */
+    private fun readHandshakeFrame(input: InputStream): ByteArray {
+        val indicator = input.read()
+        if (indicator == -1) throw ProtocolException("Frame is cut short")
+        if (indicator != NoiseFrames.INDICATOR) throw HandshakeRejected(NoiseFrames.REJECT_BAD_INDICATOR)
+        val size = NoiseFrames.readSize(input)
+        if (size > NoiseFrames.MAX_HANDSHAKE_BYTES) throw HandshakeRejected(NoiseFrames.REJECT_BAD_PACKET_LEN)
+        return NoiseFrames.readFully(input, size)
+    }
+
+    /** Best effort: the reject text is a help for the client and not a step of the protocol. */
+    private fun sendReject(socket: Socket, text: String) {
+        try {
+            val out = socket.getOutputStream()
+            out.write(NoiseFrames.reject(text))
+            out.flush()
+        } catch (e: IOException) {
+            // The client has gone.
         }
     }
 
@@ -331,9 +450,11 @@ class EsphomeServer private constructor(
 
     /**
      * One connected client. The client's own thread and the state thread both write to its socket,
-     * so every write, and every read or change of the list and the sent states, holds [lock].
+     * so every write, and every read or change of the list and the sent states, holds [lock]. An
+     * encrypted message is made and written under the same lock, so the counters of the cipher and
+     * the order on the wire agree.
      */
-    private inner class Session(private val socket: Socket) {
+    private inner class Session(private val socket: Socket, private val transport: FrameTransport) {
         private val out = socket.getOutputStream()
         private val lock = Any()
         private var entities: List<Entity> = emptyList()
@@ -349,7 +470,7 @@ class EsphomeServer private constructor(
         fun send(message: Message) = synchronized(lock) { write(message) }
 
         private fun write(message: Message) {
-            out.write(PlainFrames.encode(message.type, message.encode()))
+            out.write(transport.encode(message.type, message.encode()))
             out.flush()
         }
 
@@ -457,13 +578,15 @@ class EsphomeServer private constructor(
         /**
          * Binds the port and starts accepting. Port 0 picks a free port (see [port]). Throws an
          * IOException when the port is busy, which the supervisor treats as a failed start. With no
-         * [backend] the entity list is empty and there is no service.
+         * [backend] the entity list is empty and there is no service. With no [noiseKey] there is no
+         * encryption: only plaintext clients are served, and only when [Limits.allowPlaintext] is true.
          */
         fun start(
             identity: DeviceIdentity,
             port: Int,
             limits: Limits = Limits(),
             backend: EntityBackend? = null,
+            noiseKey: NoiseKeySource? = null,
             log: (String) -> Unit = {}
         ): EsphomeServer {
             val socket = ServerSocket()
@@ -474,7 +597,7 @@ class EsphomeServer private constructor(
                 socket.close()
                 throw e
             }
-            val server = EsphomeServer(socket, identity, limits, backend, log)
+            val server = EsphomeServer(socket, identity, limits, backend, noiseKey, log)
             server.acceptThread.start()
             if (backend != null) server.stateThread.start()
             return server
