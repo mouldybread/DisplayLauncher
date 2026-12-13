@@ -1,0 +1,79 @@
+package com.tpn.displaylauncher.esphome.server
+
+import com.tpn.displaylauncher.esphome.DeviceIdentity
+import java.io.File
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+/**
+ * Runs the real aioesphomeapi client (scripts/ci/esphome_client.py) against the server. It needs
+ * Python with aioesphomeapi installed, so it runs only when ESPHOME_INTEROP=1; the esphome-interop
+ * job of the PR workflow sets that after installing the pinned client. ESPHOME_PYTHON names the
+ * interpreter (default python3).
+ *
+ * A skipped test counts as passed, so a green Gradle run does not show that the real client ran.
+ * The esphome-interop job therefore also runs scripts/ci/check-interop-results.py, which fails
+ * unless exactly the expected number of tests ran and none was skipped. Keep that number in
+ * .github/workflows/pr.yml in step with the tests here (2). The build job runs these tests too,
+ * without ESPHOME_INTEROP, and they skip there.
+ */
+class EsphomeInteropTest {
+    private val identity = DeviceIdentity(name = "dl-interop", macAddress = "02:00:00:00:00:01")
+
+    private fun assumeInterop() {
+        assumeTrue(
+            "Set ESPHOME_INTEROP=1 with aioesphomeapi installed to run this",
+            System.getenv("ESPHOME_INTEROP") == "1"
+        )
+    }
+
+    @Test
+    fun `the aioesphomeapi client connects, reads the device and disconnects`() {
+        assumeInterop()
+        val server = EsphomeServer.start(identity, 0)
+        try {
+            runClient(server)
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `the aioesphomeapi client cannot connect in plaintext to a release configuration`() {
+        assumeInterop()
+        val server = EsphomeServer.start(identity, 0, EsphomeServer.Limits(allowPlaintext = false))
+        try {
+            runClient(server, "plaintext-refused")
+        } finally {
+            server.stop()
+        }
+    }
+
+    private fun runClient(server: EsphomeServer, vararg extra: String) {
+        val python = System.getenv("ESPHOME_PYTHON") ?: "python3"
+        val command = listOf(
+            python,
+            findScript().path,
+            server.port.toString(),
+            identity.name,
+            identity.macAddress
+        ) + extra
+        val process = ProcessBuilder(command).redirectErrorStream(true).start()
+
+        if (!process.waitFor(90, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            fail("The client did not finish in 90 seconds")
+        }
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals("The client failed:\n$output", 0, process.exitValue())
+    }
+
+    private fun findScript(): File {
+        val relative = "scripts/ci/esphome_client.py"
+        val candidates = listOf(File(relative), File("../$relative"), File("../../$relative"))
+        return candidates.firstOrNull { it.isFile } ?: throw AssertionError("$relative was not found")
+    }
+}
