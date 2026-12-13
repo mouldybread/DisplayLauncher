@@ -4,16 +4,19 @@ import java.security.SecureRandom
 
 /**
  * Why a handshake failed. The reason only picks the text of ESPHome's reject frame ([MAC_FAILURE]
- * is the one clients match to say "wrong key"); an exception never holds a key, a message or a
- * public key.
+ * is the one clients match to say "wrong key") and a word in the log; an exception never holds a
+ * key, a message or a public key.
  */
 class NoiseHandshakeException(val reason: Reason) : Exception(reason.name) {
     enum class Reason {
         /** The first message did not authenticate: the pre-shared key or the hello is not the one the client used. */
         MAC_FAILURE,
 
-        /** Anything else: a message of the wrong length, or a public key of low order. */
-        INVALID
+        /** A first message of the wrong size. */
+        BAD_MESSAGE,
+
+        /** The client's ephemeral key is a point of low order, so the shared secret would be all zero. */
+        BAD_KEY_EXCHANGE
     }
 }
 
@@ -65,8 +68,9 @@ class NoiseTransport internal constructor(val send: NoiseCipherState, val receiv
  *
  * Both messages have an empty payload, so the first is 48 bytes (a public key and a tag) and so
  * is the second. The call order is [readMessage], [writeMessage], [split]; any other order is an
- * IllegalStateException. [newEphemeral] gives 32 random bytes for the ephemeral key; tests give
- * fixed ones.
+ * IllegalStateException. A handshake that fails ends for good: the key is wiped and every later
+ * call is an IllegalStateException, so a failed object cannot be used to try again. [newEphemeral]
+ * gives 32 random bytes for the ephemeral key; tests give fixed ones.
  */
 class NoiseResponder(
     preSharedKey: ByteArray,
@@ -81,7 +85,7 @@ class NoiseResponder(
     private var remoteEphemeral: ByteArray? = null
     private var step = Step.READ
 
-    private enum class Step { READ, WRITE, SPLIT, DONE }
+    private enum class Step { READ, WRITE, SPLIT, DONE, FAILED }
 
     init {
         require(psk.size == NoiseKey.BYTES) { "The key is ${NoiseKey.BYTES} bytes" }
@@ -94,12 +98,16 @@ class NoiseResponder(
     /** Reads the client's message `psk, e`. */
     fun readMessage(message: ByteArray) {
         check(step == Step.READ) { "Not the time to read" }
-        if (message.size != MESSAGE_BYTES) throw NoiseHandshakeException(NoiseHandshakeException.Reason.INVALID)
+        if (message.size != MESSAGE_BYTES) fail(NoiseHandshakeException.Reason.BAD_MESSAGE)
         mixKeyAndHash(psk)
         val re = message.copyOfRange(0, X25519.KEY_BYTES)
         mixHash(re)
         mixKey(re)
-        decryptAndHash(message.copyOfRange(X25519.KEY_BYTES, MESSAGE_BYTES))
+        try {
+            decryptAndHash(message.copyOfRange(X25519.KEY_BYTES, MESSAGE_BYTES))
+        } catch (e: NoiseAuthenticationException) {
+            fail(NoiseHandshakeException.Reason.MAC_FAILURE)
+        }
         remoteEphemeral = re
         step = Step.WRITE
     }
@@ -115,7 +123,7 @@ class NoiseResponder(
             mixHash(publicKey)
             mixKey(publicKey)
             val shared = X25519.scalarMult(ephemeral, re)
-            if (X25519.isAllZero(shared)) throw NoiseHandshakeException(NoiseHandshakeException.Reason.INVALID)
+            if (X25519.isAllZero(shared)) fail(NoiseHandshakeException.Reason.BAD_KEY_EXCHANGE)
             mixKey(shared)
             val tag = encryptAndHash(NO_DATA)
             step = Step.SPLIT
@@ -134,6 +142,12 @@ class NoiseResponder(
         wipe()
         step = Step.DONE
         return transport
+    }
+
+    private fun fail(reason: NoiseHandshakeException.Reason): Nothing {
+        wipe()
+        step = Step.FAILED
+        throw NoiseHandshakeException(reason)
     }
 
     private fun mixHash(data: ByteArray) {
@@ -162,12 +176,9 @@ class NoiseResponder(
         return out
     }
 
+    /** Throws [NoiseAuthenticationException] when [data] does not verify. */
     private fun decryptAndHash(data: ByteArray): ByteArray {
-        val out = try {
-            ChaChaPoly.decrypt(checkNotNull(key), counter, h, data)
-        } catch (e: NoiseAuthenticationException) {
-            throw NoiseHandshakeException(NoiseHandshakeException.Reason.MAC_FAILURE)
-        }
+        val out = ChaChaPoly.decrypt(checkNotNull(key), counter, h, data)
         counter++
         mixHash(data)
         return out

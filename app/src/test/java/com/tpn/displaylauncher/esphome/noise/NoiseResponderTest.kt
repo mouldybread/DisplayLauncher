@@ -2,6 +2,7 @@ package com.tpn.displaylauncher.esphome.noise
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -36,10 +37,22 @@ class NoiseResponderTest {
             block()
         } catch (e: NoiseHandshakeException) {
             assertEquals(e.reason.name, e.message)
+            assertNull(e.cause)
             return e.reason
         }
         fail("Expected the handshake to fail")
         throw AssertionError()
+    }
+
+    private fun refused(block: () -> Unit): Boolean {
+        try {
+            block()
+        } catch (e: IllegalStateException) {
+            return true
+        } catch (e: IllegalArgumentException) {
+            return true
+        }
+        return false
     }
 
     @Test
@@ -79,23 +92,23 @@ class NoiseResponderTest {
     }
 
     @Test
-    fun `a message cannot be replayed and the counter cannot be skipped`() {
+    fun `a message cannot be replayed and a changed one is refused`() {
         val r = responder()
         r.readMessage(message1)
         r.writeMessage()
         val transport = r.split()
         val first = hex("a459f1d0efb73d055ecb653ec7288270ba2270e3")
-        transport.receive.decrypt(first)
-        try {
-            transport.receive.decrypt(first)
-            fail("A repeated message was accepted")
-        } catch (e: NoiseAuthenticationException) {
-            // Expected.
-        }
+        val changed = first.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
+        var refusedCount = 0
+        try { transport.receive.decrypt(changed) } catch (e: NoiseAuthenticationException) { refusedCount++ }
+        // A refused message does not use up the counter, so the real one still reads.
+        assertArrayEquals(byteArrayOf(0, 7, 0, 0), transport.receive.decrypt(first))
+        try { transport.receive.decrypt(first) } catch (e: NoiseAuthenticationException) { refusedCount++ }
+        assertEquals(2, refusedCount)
     }
 
     @Test
-    fun `the answer to a message sent in the other direction does not decrypt with the wrong cipher`() {
+    fun `a message of the other direction does not decrypt with the wrong cipher`() {
         val r = responder()
         r.readMessage(message1)
         r.writeMessage()
@@ -110,7 +123,7 @@ class NoiseResponderTest {
 
     @Test
     fun `a different key is a MAC failure`() {
-        val other = ByteArray(32) { (it + 2).toByte() }
+        val other = psk.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
         assertEquals(
             NoiseHandshakeException.Reason.MAC_FAILURE,
             reasonOf { responder(key = other).readMessage(message1) }
@@ -118,63 +131,96 @@ class NoiseResponderTest {
     }
 
     @Test
-    fun `a different hello is a MAC failure`() {
+    fun `a different hello is a MAC failure, both ways`() {
+        val withHello = hex(clientPublic + "1e2504eca27a978834d78feded531239")
         assertEquals(
             NoiseHandshakeException.Reason.MAC_FAILURE,
             reasonOf { responder(byteArrayOf(1, 2, 3)).readMessage(message1) }
         )
+        assertEquals(
+            NoiseHandshakeException.Reason.MAC_FAILURE,
+            reasonOf { responder(none).readMessage(withHello) }
+        )
     }
 
     @Test
-    fun `a changed public key or a changed tag is a MAC failure`() {
-        val publicKey = message1.copyOf().also { it[0] = (it[0].toInt() xor 1).toByte() }
-        val tag = message1.copyOf().also { it[47] = (it[47].toInt() xor 1).toByte() }
-        assertEquals(NoiseHandshakeException.Reason.MAC_FAILURE, reasonOf { responder().readMessage(publicKey) })
-        assertEquals(NoiseHandshakeException.Reason.MAC_FAILURE, reasonOf { responder().readMessage(tag) })
+    fun `a changed byte anywhere in the first message is a MAC failure`() {
+        for (index in listOf(0, 1, 15, 31, 32, 33, 47)) {
+            val changed = message1.copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() }
+            assertEquals(
+                "byte $index",
+                NoiseHandshakeException.Reason.MAC_FAILURE,
+                reasonOf { responder().readMessage(changed) }
+            )
+        }
     }
 
     @Test
-    fun `a message of the wrong length is invalid`() {
-        for (size in listOf(0, 1, 32, 47, 49, 64, 1000)) {
+    fun `a first message of the wrong length is a bad message`() {
+        for (size in listOf(0, 1, 32, 47, 49, 64, 128, 1000)) {
             assertEquals(
                 "size $size",
-                NoiseHandshakeException.Reason.INVALID,
+                NoiseHandshakeException.Reason.BAD_MESSAGE,
                 reasonOf { responder().readMessage(ByteArray(size)) }
             )
         }
     }
 
     @Test
-    fun `a first message with a public key of low order is refused when the answer is made`() {
-        val lowOrder = hex("0000000000000000000000000000000000000000000000000000000000000000eb53c7e9c4f836e8f59b342d435c84d8")
-        val r = responder()
-        r.readMessage(lowOrder)
-        assertEquals(NoiseHandshakeException.Reason.INVALID, reasonOf { r.writeMessage() })
+    fun `a public key of low order is refused when the answer is made, even with a right tag`() {
+        val zero = hex(
+            "0000000000000000000000000000000000000000000000000000000000000000eb53c7e9c4f836e8f59b342d435c84d8"
+        )
+        val one = hex(
+            "0100000000000000000000000000000000000000000000000000000000000000360cd022ea203bfe686d0c88d8602626"
+        )
+        for (message in listOf(zero, one)) {
+            val r = responder()
+            r.readMessage(message)
+            assertEquals(NoiseHandshakeException.Reason.BAD_KEY_EXCHANGE, reasonOf { r.writeMessage() })
+        }
+    }
+
+    @Test
+    fun `a handshake that failed cannot go on`() {
+        val afterMac = responder(key = ByteArray(32) { 9 })
+        reasonOf { afterMac.readMessage(message1) }
+        assertTrue(refused { afterMac.readMessage(message1) })
+        assertTrue(refused { afterMac.writeMessage() })
+        assertTrue(refused { afterMac.split() })
+
+        val afterLength = responder()
+        reasonOf { afterLength.readMessage(ByteArray(3)) }
+        assertTrue(refused { afterLength.readMessage(message1) })
+
+        val afterExchange = responder()
+        afterExchange.readMessage(
+            hex("0000000000000000000000000000000000000000000000000000000000000000eb53c7e9c4f836e8f59b342d435c84d8")
+        )
+        reasonOf { afterExchange.writeMessage() }
+        assertTrue(refused { afterExchange.writeMessage() })
+        assertTrue(refused { afterExchange.split() })
     }
 
     @Test
     fun `the calls must come in order and only once`() {
         val early = responder()
-        var refused = 0
-        try { early.writeMessage() } catch (e: IllegalStateException) { refused++ }
-        try { early.split() } catch (e: IllegalStateException) { refused++ }
+        assertTrue(refused { early.writeMessage() })
+        assertTrue(refused { early.split() })
         early.readMessage(message1)
-        try { early.readMessage(message1) } catch (e: IllegalStateException) { refused++ }
-        try { early.split() } catch (e: IllegalStateException) { refused++ }
+        assertTrue(refused { early.readMessage(message1) })
+        assertTrue(refused { early.split() })
         early.writeMessage()
-        try { early.writeMessage() } catch (e: IllegalStateException) { refused++ }
+        assertTrue(refused { early.writeMessage() })
         early.split()
-        try { early.split() } catch (e: IllegalStateException) { refused++ }
-        assertEquals(6, refused)
+        assertTrue(refused { early.split() })
     }
 
     @Test
     fun `the key must be 32 bytes and not all zero`() {
-        var refused = 0
-        try { NoiseResponder(ByteArray(32), none) } catch (e: IllegalArgumentException) { refused++ }
-        try { NoiseResponder(ByteArray(31) { 1 }, none) } catch (e: IllegalArgumentException) { refused++ }
-        try { NoiseResponder(ByteArray(33) { 1 }, none) } catch (e: IllegalArgumentException) { refused++ }
-        assertEquals(3, refused)
+        assertTrue(refused { NoiseResponder(ByteArray(32), none) })
+        assertTrue(refused { NoiseResponder(ByteArray(31) { 1 }, none) })
+        assertTrue(refused { NoiseResponder(ByteArray(33) { 1 }, none) })
     }
 
     @Test
@@ -192,9 +238,7 @@ class NoiseResponderTest {
     fun `a wrong ephemeral key size is refused`() {
         val r = NoiseResponder(psk, none) { ByteArray(31) }
         r.readMessage(message1)
-        var refused = false
-        try { r.writeMessage() } catch (e: IllegalArgumentException) { refused = true }
-        assertTrue(refused)
+        assertTrue(refused { r.writeMessage() })
     }
 
     @Test
