@@ -3,6 +3,7 @@ package com.tpn.displaylauncher
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.tpn.displaylauncher.esphome.EsphomeSettings
 import java.security.SecureRandom
 
 /**
@@ -20,6 +21,21 @@ class RemoteSettings private constructor(private val prefs: SharedPreferences) {
         },
         System::currentTimeMillis,
         SecureRandom(),
+    )
+
+    /** The ESPHome switch, in the same file. A stored value of another type counts as off. */
+    val esphome: EsphomeSettings = EsphomeSettings(
+        object : EsphomeSettings.Store {
+            override fun getBoolean(key: String, default: Boolean): Boolean = try {
+                prefs.getBoolean(key, default)
+            } catch (e: ClassCastException) {
+                default
+            }
+
+            override fun putBoolean(key: String, value: Boolean) {
+                prefs.edit { putBoolean(key, value) }
+            }
+        }
     )
 
     var webServerEnabled: Boolean

@@ -3,11 +3,15 @@ name: PR checks
 # The PR gate for master (#3). Verification is deferred while a PR is a draft: every job is
 # skipped, so the "PR gate" check fails on drafts by design and passes only when a ready PR's
 # mandatory jobs all succeed. No secrets are used; signing stays in build-release.yml.
+#
+# PRs into feature/esphome-integration (#38) get the same checks, except the emulator job
+# (smoke), which runs only on PRs into master. Remove the integration branch from the
+# pull_request branches list when that branch is merged.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [master]
+    branches: [master, feature/esphome-integration]
   push:
     branches: [master]
 
@@ -83,7 +87,9 @@ jobs:
 
   smoke:
     name: Android TV smoke test (API ${{ matrix.api-level }})
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # Runs on pushes to master and on non-draft PRs into master. A PR into the integration
+    # branch skips it on purpose (#38); the gate job knows that.
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'master')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # API 29 is the minSdk (#7) and API 34 is the newest image tested. A matrix result is the
@@ -241,10 +247,13 @@ jobs:
       # Passes only when every mandatory job succeeded. A skipped job counts as a failure; the
       # message names the failed and skipped jobs and mentions drafts only when the PR is one.
       # Dependency review only runs on pull requests, so it is ignored on pushes to master.
+      # The one exception: smoke may be skipped on a non-draft PR whose base is not master
+      # (a checkpoint PR into feature/esphome-integration, #38).
       - name: Check required jobs
         env:
           EVENT: ${{ github.event_name }}
           DRAFT: ${{ github.event.pull_request.draft }}
+          BASE: ${{ github.base_ref }}
           BUILD: ${{ needs.build.result }}
           SMOKE: ${{ needs.smoke.result }}
           CODEQL: ${{ needs.codeql.result }}
@@ -264,7 +273,13 @@ jobs:
             result="${entry#*=}"
             case "$result" in
               success) ;;
-              skipped) skipped="$skipped $name" ;;
+              skipped)
+                if [ "$name" = "smoke" ] && [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ -n "$BASE" ] && [ "$BASE" != "master" ]; then
+                  echo "smoke was skipped on purpose: the PR base is $BASE, not master."
+                else
+                  skipped="$skipped $name"
+                fi
+                ;;
               *) failed="$failed $name($result)" ;;
             esac
           done
