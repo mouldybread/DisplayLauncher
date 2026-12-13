@@ -74,6 +74,14 @@ object ApiRequests {
         }
     }
 
+    /**
+     * The one rule for a package name: it must be there and not empty. The HTTP routes and the
+     * ESPHome launch_app service (#38) both use it, so a name one of them refuses the other
+     * refuses too. It does not check that the app is installed; the launch does that (NotFound).
+     */
+    fun checkPackageName(value: String?): ParseResult<String> =
+        if (value.isNullOrEmpty()) ParseResult.Invalid(PACKAGE_REQUIRED) else ParseResult.Ok(value)
+
     /** The access code from a login body, sent as JSON or as a form field. Null if there is none. */
     fun loginCode(body: String, contentType: String?): String? {
         if (contentType?.contains("application/json", ignoreCase = true) == true) {
@@ -108,10 +116,7 @@ object ApiRequests {
     private fun packageName(json: JsonObject): ParseResult<String> {
         return when (val field = text(json, "packageName")) {
             is ParseResult.Invalid -> field
-            is ParseResult.Ok -> {
-                val value = field.value
-                if (value.isNullOrEmpty()) ParseResult.Invalid(PACKAGE_REQUIRED) else ParseResult.Ok(value)
-            }
+            is ParseResult.Ok -> checkPackageName(field.value)
         }
     }
 
