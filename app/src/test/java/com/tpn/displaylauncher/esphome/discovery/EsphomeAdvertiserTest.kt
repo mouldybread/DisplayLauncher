@@ -13,12 +13,11 @@ import org.junit.Test
 class EsphomeAdvertiserTest {
     private val identity = DeviceIdentity(name = "display-launcher-1a2b", macAddress = "02:AB:CD:EF:01:23")
 
-    private class Registered(val record: ServiceRecord, val callback: ServiceRegistrar.Callback) :
-        ServiceRegistrar.Registration {
+    private class Registered(val record: ServiceRecord, val callback: ServiceRegistrar.Callback) {
         var unregisterCalls = 0
         var throwOnUnregister = false
 
-        override fun unregister() {
+        fun unregister() {
             unregisterCalls++
             if (throwOnUnregister) throw IllegalStateException("gone")
         }
@@ -32,7 +31,7 @@ class EsphomeAdvertiserTest {
 
         override fun register(record: ServiceRecord, callback: ServiceRegistrar.Callback): ServiceRegistrar.Registration {
             if (throwOnRegister) throw IllegalStateException("no service")
-            val registration = object : Registered(record, callback) {}
+            val registration = Registered(record, callback)
             all.add(registration)
             if (answerAtOnce) callback.onRegistered(record.serviceName)
             return ServiceRegistrar.Registration {
