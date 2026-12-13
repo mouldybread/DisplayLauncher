@@ -128,11 +128,14 @@ class EsphomeEntitiesServerTest {
     private fun List<Field>.has(number: Int): Boolean = any { it.number == number }
 
     @Test
-    fun `the list has the select and then the sensor`() {
+    fun `the list has the select, the sensor and then the service`() {
         val client = connect(server(FakeBackend(listOf(alpha, beta), true)))
         client.send(ListEntitiesRequest)
         val frames = client.readUntilDone()
-        assertEquals(listOf(MessageIds_LIST_SELECT, MessageIds_LIST_BINARY_SENSOR), frames.map { it.type })
+        assertEquals(
+            listOf(MessageIds_LIST_SELECT, MessageIds_LIST_BINARY_SENSOR, MessageIds_LIST_SERVICES),
+            frames.map { it.type }
+        )
 
         val select = parse(frames[0].payload)
         assertEquals("launch_app", select.one(1))
@@ -272,10 +275,13 @@ class EsphomeEntitiesServerTest {
     }
 
     @Test
-    fun `with no apps only the sensor is listed`() {
+    fun `with no apps only the sensor and the service are listed`() {
         val client = connect(server(FakeBackend(emptyList(), true)))
         client.send(ListEntitiesRequest)
-        assertEquals(listOf(MessageIds_LIST_BINARY_SENSOR), client.readUntilDone().map { it.type })
+        assertEquals(
+            listOf(MessageIds_LIST_BINARY_SENSOR, MessageIds_LIST_SERVICES),
+            client.readUntilDone().map { it.type }
+        )
         client.send(SubscribeStatesRequest)
         assertEquals(MessageIds_BINARY_SENSOR_STATE, client.read().type)
         client.assertQuiet()
@@ -287,7 +293,7 @@ class EsphomeEntitiesServerTest {
         subscribe(client)
         client.send(ListEntitiesRequest)
         assertEquals(
-            listOf(MessageIds_LIST_SELECT, MessageIds_LIST_BINARY_SENSOR),
+            listOf(MessageIds_LIST_SELECT, MessageIds_LIST_BINARY_SENSOR, MessageIds_LIST_SERVICES),
             client.readUntilDone().map { it.type }
         )
         assertEquals(MessageIds_SELECT_STATE, client.read().type)
@@ -325,6 +331,7 @@ class EsphomeEntitiesServerTest {
 
     private companion object {
         const val MessageIds_LIST_BINARY_SENSOR = 12
+        const val MessageIds_LIST_SERVICES = 41
         const val MessageIds_BINARY_SENSOR_STATE = 21
         const val MessageIds_LIST_SELECT = 52
         const val MessageIds_SELECT_STATE = 53

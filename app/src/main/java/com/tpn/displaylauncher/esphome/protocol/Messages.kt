@@ -4,7 +4,7 @@ package com.tpn.displaylauncher.esphome.protocol
  * The base messages of the ESPHome native API: the hello, keep-alive, device identity and the
  * requests that start the entity list and the state stream. Ids, field numbers and limits are
  * from api.proto at the 2026.11.3 tag (see docs/design/esphome-protocol.md). The entity messages
- * are in EntityMessages.kt (CP3); the service messages are added in CP4.
+ * are in EntityMessages.kt (CP3) and the service messages in ServiceMessages.kt (CP4).
  */
 object MessageIds {
     const val HELLO_REQUEST = 1
@@ -238,7 +238,9 @@ object MessageDecoder {
         MessageIds.LIST_ENTITIES_REQUEST -> empty(payload, ListEntitiesRequest)
         MessageIds.SUBSCRIBE_STATES_REQUEST -> empty(payload, SubscribeStatesRequest)
         MessageIds.DEVICE_CAPABILITIES_REQUEST -> empty(payload, DeviceCapabilitiesRequest)
-        else -> EntityCommandDecoder.decode(type, payload) ?: UnknownMessage(type)
+        else -> EntityCommandDecoder.decode(type, payload)
+            ?: ServiceMessageDecoder.decode(type, payload)
+            ?: UnknownMessage(type)
     }
 
     /** An empty message ignores any fields it is sent, but they must still be well formed. */

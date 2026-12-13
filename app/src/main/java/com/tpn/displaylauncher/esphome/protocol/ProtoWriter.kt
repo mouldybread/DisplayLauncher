@@ -28,6 +28,9 @@ class ProtoWriter {
         return this
     }
 
+    /** A signed 32-bit number in zigzag form (sint32). Zero is left out. */
+    fun sint32(field: Int, value: Int): ProtoWriter = uint32(field, (value shl 1) xor (value shr 31))
+
     fun bool(field: Int, value: Boolean): ProtoWriter {
         if (value) {
             tag(field, Wire.VARINT)
@@ -43,6 +46,15 @@ class ProtoWriter {
 
     fun bytes(field: Int, value: ByteArray, maxBytes: Int): ProtoWriter {
         if (value.isEmpty()) return this
+        return element(field, value, maxBytes)
+    }
+
+    /**
+     * One element of a repeated message field. Unlike [bytes] it is written when it is empty,
+     * because an empty element still takes its place in the list (a service argument whose value is
+     * zero, false or empty text has no fields on the wire).
+     */
+    fun element(field: Int, value: ByteArray, maxBytes: Int): ProtoWriter {
         require(value.size <= maxBytes) { "Field $field is ${value.size} bytes, the limit is $maxBytes" }
         tag(field, Wire.LENGTH)
         Varint.write(out, value.size.toLong())
@@ -54,6 +66,13 @@ class ProtoWriter {
     fun fixed32(field: Int, value: Int): ProtoWriter {
         tag(field, Wire.FIXED32)
         for (i in 0 until 4) out.write((value ushr (8 * i)) and 0xFF)
+        return this
+    }
+
+    /** A 32-bit float. Positive zero is left out, as in proto3. */
+    fun float(field: Int, value: Float): ProtoWriter {
+        val bits = value.toRawBits()
+        if (bits != 0) fixed32(field, bits)
         return this
     }
 
