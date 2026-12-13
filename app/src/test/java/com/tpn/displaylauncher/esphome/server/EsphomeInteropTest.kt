@@ -23,7 +23,9 @@ import org.junit.Test
  * without ESPHOME_INTEROP, and they skip there.
  *
  * The client script expects the apps Alpha and Beta, and the Remote install setting on (see
- * esphome_client.py). It sends a launch command for Beta, and the fake backend must record it.
+ * esphome_client.py). It launches Beta with the select, launches com.example.alpha with the
+ * service, and calls the service with an empty name. The fake backend must record the first two,
+ * in that order, and nothing else.
  */
 class EsphomeInteropTest {
     private val identity = DeviceIdentity(name = "dl-interop", macAddress = "02:00:00:00:00:01")
@@ -36,7 +38,7 @@ class EsphomeInteropTest {
     }
 
     @Test
-    fun `the aioesphomeapi client lists both entities, reads both states and launches an app`() {
+    fun `the aioesphomeapi client lists the entities and the service, reads the states and launches apps`() {
         assumeInterop()
         val backend = FakeBackend(
             initialApps = listOf(AppInfo("Alpha", "com.example.alpha"), AppInfo("Beta", "com.example.beta")),
@@ -46,8 +48,11 @@ class EsphomeInteropTest {
         try {
             runClient(server)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (backend.launched.isEmpty() && System.nanoTime() < deadline) Thread.sleep(50)
-            assertEquals(listOf("com.example.beta"), backend.launched.toList())
+            while (backend.launched.size < 2 && System.nanoTime() < deadline) Thread.sleep(50)
+            // The client has finished, so the empty call has been read; give the server a moment to
+            // handle it before checking that it launched nothing.
+            Thread.sleep(300)
+            assertEquals(listOf("com.example.beta", "com.example.alpha"), backend.launched.toList())
         } finally {
             server.stop()
         }

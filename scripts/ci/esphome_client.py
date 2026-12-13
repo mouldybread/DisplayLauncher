@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 and CP3 of #38).
+"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP4 of #38).
 
 Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [MODE]
 
 Without a mode it connects over plaintext the way Home Assistant does (with the expected name and
 MAC address checked), reads the API version and the device info, lists the entities (the Launch app
-select with the options Alpha and Beta, and the Remote install binary sensor), subscribes to states
-and reads both, sends a launch command for the option Beta, and disconnects. The test that starts
-this script checks that the server's fake backend recorded the launch.
+select with the options Alpha and Beta, the Remote install binary sensor) and the service
+launch_app, subscribes to states and reads both, sends a launch command for the option Beta, calls
+the service launch_app for com.example.alpha, calls it again with an empty package name (which the
+server must refuse), and disconnects. The test that starts this script checks that the server's fake
+backend recorded exactly the two launches, Beta and then Alpha.
 
 With the mode "plaintext-refused" the server is in the release configuration (plaintext not
 allowed). The client must fail to connect, and the script fails if it connects.
@@ -18,9 +20,10 @@ The client version is pinned in .github/workflows/pr.yml and in docs/design/esph
 used here were read in aioesphomeapi v46.34.0 (and in Stream Viewer's script for it): APIClient(
 address, port, password, client_info=..., expected_name=..., expected_mac=..., noise_psk=...),
 connect(login=True), api_version, device_info(), list_entities_services(), subscribe_states(),
-select_command() and disconnect(). subscribe_states and select_command may be plain functions or
-coroutines in a given release, so the result is awaited only when it can be awaited. If a call is
-not as expected, this script fails and the message says which one.
+select_command(), execute_service() and disconnect(). subscribe_states, select_command and
+execute_service may be plain functions or coroutines in a given release, so the result is awaited
+only when it can be awaited. If a call is not as expected, this script fails and the message says
+which one.
 """
 
 import asyncio
@@ -37,6 +40,9 @@ EXPECTED_MANUFACTURER = "Display Launcher"
 
 EXPECTED_OPTIONS = ["Alpha", "Beta"]
 OPTION_TO_LAUNCH = "Beta"
+SERVICE_NAME = "launch_app"
+SERVICE_ARGUMENT = "package_name"
+PACKAGE_TO_LAUNCH = "com.example.alpha"
 ENTITY_CATEGORY_DIAGNOSTIC = 2
 
 MODES = ("", "plaintext-refused")
@@ -77,9 +83,12 @@ def category_of(entity) -> int:
     return int(getattr(category, "value", category))
 
 
-async def check_entities(client: APIClient) -> None:
+def type_name(value) -> str:
+    return str(getattr(value, "name", value))
+
+
+async def check_entities_and_service(client: APIClient) -> None:
     entities, services = await client.list_entities_services()
-    check(list(services) == [], f"expected no services, got {services!r}")
     by_id = {entity.object_id: entity for entity in entities}
     check(
         sorted(by_id) == ["launch_app", "remote_install"],
@@ -100,6 +109,19 @@ async def check_entities(client: APIClient) -> None:
         f"remote_install has category {category_of(sensor)}",
     )
     check(launch.key != sensor.key, "the two entities share a key")
+
+    services = list(services)
+    check(len(services) == 1, f"expected 1 service, got {[s.name for s in services]}")
+    service = services[0]
+    check(service.name == SERVICE_NAME, f"the service is named {service.name!r}")
+    check(
+        service.key not in (launch.key, sensor.key),
+        "the service shares a key with an entity",
+    )
+    args = list(service.args)
+    check(len(args) == 1, f"expected 1 service argument, got {len(args)}")
+    check(args[0].name == SERVICE_ARGUMENT, f"the argument is named {args[0].name!r}")
+    check(type_name(args[0].type) == "STRING", f"the argument is a {type_name(args[0].type)}")
 
     states = {}
     both = asyncio.Event()
@@ -127,6 +149,9 @@ async def check_entities(client: APIClient) -> None:
     check(sensor_state.state is True, "Remote install should be on")
 
     await maybe_await(client.select_command(launch.key, OPTION_TO_LAUNCH))
+    await maybe_await(client.execute_service(service, {SERVICE_ARGUMENT: PACKAGE_TO_LAUNCH}))
+    # The server must refuse this call and launch nothing; the test checks the launches afterwards.
+    await maybe_await(client.execute_service(service, {SERVICE_ARGUMENT: ""}))
 
 
 async def run(port: int, name: str, mac: str, mode: str) -> None:
@@ -164,12 +189,12 @@ async def run(port: int, name: str, mac: str, mode: str) -> None:
         check(info.model == EXPECTED_MODEL, f"model is {info.model!r}")
         check(info.manufacturer == EXPECTED_MANUFACTURER, f"manufacturer is {info.manufacturer!r}")
 
-        await check_entities(client)
+        await check_entities_and_service(client)
     finally:
         await client.disconnect()
 
     check(not client.is_connected, "the client is still connected after disconnect()")
-    print(f"OK: {name} {mac} API {version.major}.{version.minor}, 2 entities, launch sent")
+    print(f"OK: {name} {mac} API {version.major}.{version.minor}, 2 entities, 1 service, 2 launches sent")
 
 
 def main() -> int:
