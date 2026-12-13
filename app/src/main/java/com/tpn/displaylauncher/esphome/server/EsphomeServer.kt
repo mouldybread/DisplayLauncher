@@ -6,6 +6,9 @@ import com.tpn.displaylauncher.esphome.entities.CommandOutcome
 import com.tpn.displaylauncher.esphome.entities.Entity
 import com.tpn.displaylauncher.esphome.entities.EntityBackend
 import com.tpn.displaylauncher.esphome.entities.EntityCatalog
+import com.tpn.displaylauncher.esphome.entities.LauncherServices
+import com.tpn.displaylauncher.esphome.entities.ServiceOutcome
+import com.tpn.displaylauncher.esphome.entities.UserService
 import com.tpn.displaylauncher.esphome.protocol.DeviceCapabilitiesRequest
 import com.tpn.displaylauncher.esphome.protocol.DeviceCapabilitiesResponse
 import com.tpn.displaylauncher.esphome.protocol.DeviceInfoRequest
@@ -13,6 +16,7 @@ import com.tpn.displaylauncher.esphome.protocol.DeviceInfoResponse
 import com.tpn.displaylauncher.esphome.protocol.DisconnectRequest
 import com.tpn.displaylauncher.esphome.protocol.DisconnectResponse
 import com.tpn.displaylauncher.esphome.protocol.EntityCommand
+import com.tpn.displaylauncher.esphome.protocol.ExecuteServiceRequest
 import com.tpn.displaylauncher.esphome.protocol.HelloRequest
 import com.tpn.displaylauncher.esphome.protocol.HelloResponse
 import com.tpn.displaylauncher.esphome.protocol.ListEntitiesDoneResponse
@@ -35,18 +39,24 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The ESPHome native API server (CP2 and CP3 of #38). It has no Android types: what the entities
- * read and do comes from an [EntityBackend], and with none the entity list is empty. Encryption is
- * CP6.
+ * The ESPHome native API server (CP2 to CP4 of #38). It has no Android types: what the entities and
+ * the service read and do comes from an [EntityBackend], and with none the entity list is empty and
+ * there is no service. Encryption is CP6.
  *
  * A client must open with a hello. After that it can ask for the device info and the
- * capabilities, ping, list the entities, subscribe to states, send a command and disconnect. A
- * message with an id this server does not know is ignored, as ESPHome does.
+ * capabilities, ping, list the entities, subscribe to states, send a command or a service call and
+ * disconnect. A message with an id this server does not know is ignored, as ESPHome does.
  *
  * Entities: a client gets the list that is current when it asks for it (the app list is read then,
  * not polled). After it subscribes it gets every state at once, and then a state again whenever it
  * changes. States are compared about every [Limits.statePollMs] and after each command. A command
  * is looked up in the list that client was given. There is no answer message for a command.
+ *
+ * Services: the list ends with the services, then the end marker. The services do not depend on
+ * the client's entity list, so a call is accepted whether or not the client listed. A call for an
+ * unknown key, with too many values or with a value the service does not accept is refused with no
+ * side effect and the connection stays open; a call whose message is not valid closes it. There is
+ * no answer message for a call.
  *
  * Plaintext is served only when [Limits.allowPlaintext] is true (debug builds and tests). Until
  * the encrypted frame exists, a server with it false serves nobody.
@@ -89,6 +99,7 @@ class EsphomeServer private constructor(
 
     val port: Int get() = serverSocket.localPort
 
+    private val services: List<UserService> = backend?.let { LauncherServices.build(it) } ?: emptyList()
     private val clients: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val sessions = ConcurrentHashMap<Socket, Session>()
 
@@ -253,6 +264,7 @@ class EsphomeServer private constructor(
             is ListEntitiesRequest -> session.listEntities()
             is SubscribeStatesRequest -> session.subscribe()
             is EntityCommand -> session.command(message)
+            is ExecuteServiceRequest -> callService(message)
             is DisconnectRequest -> {
                 session.send(DisconnectResponse)
                 return false
@@ -263,6 +275,12 @@ class EsphomeServer private constructor(
             }
         }
         return true
+    }
+
+    /** Runs a service call. A call nothing accepts is refused, with no side effect. */
+    private fun callService(request: ExecuteServiceRequest) {
+        val outcome = services.firstOrNull { it.key == request.key }?.execute(request) ?: ServiceOutcome.REFUSED
+        log("A service call was handled: ${outcome.name.lowercase()}")
     }
 
     /**
@@ -283,7 +301,7 @@ class EsphomeServer private constructor(
             out.flush()
         }
 
-        /** Sends the entity list that is current now, then the end marker. */
+        /** Sends the entity list that is current now, then the services, then the end marker. */
         fun listEntities() {
             val built = backend?.let { EntityCatalog(it).build() }
             if (built != null && built.appListCut) log("The app list was cut to fit one frame")
@@ -291,6 +309,7 @@ class EsphomeServer private constructor(
                 entities = built?.entities ?: emptyList()
                 lastSent.clear()
                 for (entity in entities) write(entity.info())
+                for (service in services) write(service.info())
                 write(ListEntitiesDoneResponse)
             }
         }
@@ -352,7 +371,7 @@ class EsphomeServer private constructor(
         /**
          * Binds the port and starts accepting. Port 0 picks a free port (see [port]). Throws an
          * IOException when the port is busy, which the supervisor treats as a failed start. With no
-         * [backend] the entity list is empty.
+         * [backend] the entity list is empty and there is no service.
          */
         fun start(
             identity: DeviceIdentity,
