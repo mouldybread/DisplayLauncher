@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
@@ -15,23 +16,27 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.tpn.displaylauncher.esphome.EsphomeSettings
+import com.tpn.displaylauncher.esphome.server.EsphomeServer
 
 /**
- * Foreground service that keeps the web server running. The server's lifecycle (idempotent
- * starts, one cancellable retry path, teardown) is in [ServerSupervisor]; this class supplies
- * the Android parts. See docs/design/launcher-service.md.
+ * Foreground service that keeps the web server and the ESPHome server running. Each server's
+ * lifecycle (idempotent starts, one cancellable retry path, teardown) is in a [ServerSupervisor];
+ * this class supplies the Android parts. See docs/design/launcher-service.md.
  */
 class LauncherService : Service() {
 
     private lateinit var supervisor: ServerSupervisor
+    private lateinit var esphomeSupervisor: ServerSupervisor
 
-    // One handler for the periodic check and the supervisor's retry, so onDestroy can clear both.
+    // One handler for the periodic check and the supervisors' retries, so onDestroy can clear all.
     private val handler = Handler(Looper.getMainLooper())
     private val monitoringRunnable = object : Runnable {
         override fun run() {
             try {
                 AppLauncher(applicationContext).cleanupOldApks()
                 supervisor.reconcile()
+                esphomeSupervisor.reconcile()
             } catch (e: Exception) {
                 Log.e(TAG, "Error in server monitoring: ${e.message}", e)
             }
@@ -103,7 +108,22 @@ class LauncherService : Service() {
             },
         )
 
-        // Check the server once a minute from now on
+        // The ESPHome server runs when its own setting is on, whatever the web server setting is.
+        // The service is already in the foreground by the time this supervisor runs, so it has
+        // nothing to prepare and nothing to give up.
+        esphomeSupervisor = ServerSupervisor(
+            enabled = { RemoteSettings.get(applicationContext).esphome.enabled },
+            prepare = {},
+            bringUp = { startEsphomeServer() },
+            scheduler = HandlerScheduler(handler),
+            onGiveUp = {},
+            log = { message, error ->
+                if (error != null) Log.e(TAG, message, error) else Log.w(TAG, message)
+            },
+            label = "ESPHome server",
+        )
+
+        // Check the servers once a minute from now on
         handler.removeCallbacks(monitoringRunnable)
         handler.postDelayed(monitoringRunnable, MONITOR_INTERVAL_MS)
     }
@@ -111,8 +131,10 @@ class LauncherService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.d(TAG, "Service started")
         // Every start, including ACTION_APPLY_SETTINGS, applies the current on-device settings.
-        // A healthy server is left running, so repeated starts do not rebind the port.
+        // A healthy server is left running, so repeated starts do not rebind a port. The web
+        // supervisor goes first: it puts the service in the foreground.
         supervisor.reconcile()
+        if (!supervisor.gaveUp) esphomeSupervisor.reconcile()
 
         return if (supervisor.gaveUp) START_NOT_STICKY else START_STICKY
     }
@@ -127,12 +149,15 @@ class LauncherService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
 
+        val settings = RemoteSettings.get(applicationContext)
+        val lines = mutableListOf(
+            if (settings.webServerEnabled) "Web server running on port $PORT" else "Web server turned off"
+        )
+        if (settings.esphome.enabled) lines.add("ESPHome on port ${EsphomeSettings.PORT}")
+
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Display Launcher")
-            .setContentText(
-                if (RemoteSettings.get(applicationContext).webServerEnabled) "Web server running on port $PORT"
-                else "Web server turned off"
-            )
+            .setContentText(lines.joinToString(". "))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -173,6 +198,24 @@ class LauncherService : Service() {
         return WebServerHandle(server)
     }
 
+    /**
+     * Creates and starts the ESPHome server. Throws if the port cannot be bound. Plaintext is
+     * allowed only in a debuggable build (the runtime check chosen in CP0, because BuildConfig
+     * does not exist here). A release build serves nobody until encryption arrives in CP6.
+     */
+    private fun startEsphomeServer(): ManagedServer {
+        val settings = RemoteSettings.get(applicationContext)
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val server = EsphomeServer.start(
+            identity = settings.esphomeIdentity.identity(),
+            port = EsphomeSettings.PORT,
+            limits = EsphomeServer.Limits(allowPlaintext = debuggable),
+            log = { message -> Log.w(TAG, message) },
+        )
+        Log.d(TAG, "ESPHome server started on port ${server.port}")
+        return server
+    }
+
     private fun readAsset(path: String): String? = try {
         assets.open(path).bufferedReader().use { it.readText() }
     } catch (e: java.io.IOException) {
@@ -186,7 +229,7 @@ class LauncherService : Service() {
             "Display Launcher Service",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps the web server running"
+            description = "Keeps the web server and the ESPHome server running"
             setShowBadge(false)
         }
 
@@ -198,9 +241,10 @@ class LauncherService : Service() {
         super.onDestroy()
         Log.d(TAG, "Service destroyed")
 
-        // Clear the periodic check and any pending retry, then stop the server.
+        // Clear the periodic check and any pending retry, then stop the servers.
         handler.removeCallbacksAndMessages(null)
         if (::supervisor.isInitialized) supervisor.shutdown()
+        if (::esphomeSupervisor.isInitialized) esphomeSupervisor.shutdown()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

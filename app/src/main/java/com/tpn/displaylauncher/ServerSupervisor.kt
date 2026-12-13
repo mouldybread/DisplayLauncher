@@ -17,7 +17,7 @@ fun interface Scheduler {
 }
 
 /**
- * Keeps the web server in the state the settings ask for, from one entry point, [reconcile].
+ * Keeps a server in the state the settings ask for, from one entry point, [reconcile].
  *
  * - Starts are idempotent: a healthy server is left alone, so repeated starts of the service
  *   never rebind the port.
@@ -27,6 +27,7 @@ fun interface Scheduler {
  * - [shutdown] cancels the pending retry, and a task that still fires afterwards does nothing.
  *
  * It has no Android types, so it runs in JVM unit tests. See docs/design/launcher-service.md.
+ * The service has one supervisor for the web server and one for the ESPHome server (#38).
  *
  * @param prepare runs first on every reconcile. The service puts itself in the foreground here,
  *   and throws if it cannot. A failure counts as a failed attempt and, when attempts run out,
@@ -34,6 +35,7 @@ fun interface Scheduler {
  * @param bringUp creates and starts a server. It throws if the port cannot be bound. When
  *   attempts run out here, the supervisor stops quick retries and leaves the next try to the
  *   periodic check.
+ * @param label what the log calls the server.
  */
 class ServerSupervisor(
     private val enabled: () -> Boolean,
@@ -44,6 +46,7 @@ class ServerSupervisor(
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     private val maxAttempts: Int = 5,
     private val backoffMs: (attempt: Int) -> Long = { attempt -> 5_000L shl (attempt - 1).coerceIn(0, 4) },
+    private val label: String = "web server",
 ) {
     private var server: ManagedServer? = null
     private var pending: Cancellable? = null
@@ -83,7 +86,7 @@ class ServerSupervisor(
             server = bringUp()
             attempts = 0
         } catch (e: Exception) {
-            failed("Could not start the web server", e, giveUpWhenExhausted = false)
+            failed("Could not start the $label", e, giveUpWhenExhausted = false)
         }
     }
 
@@ -128,7 +131,7 @@ class ServerSupervisor(
         try {
             running.stop()
         } catch (e: Exception) {
-            log("Error stopping the web server", e)
+            log("Error stopping the $label", e)
         }
     }
 }

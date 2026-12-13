@@ -50,6 +50,7 @@ jobs:
 
       # gradlew is committed without the executable bit, so it runs through bash.
       # Lint fails the job on errors only; warnings are in the report artifact.
+      # EsphomeInteropTest skips here (no ESPHOME_INTEROP); the esphome-interop job runs it.
       - name: Build debug APK, lint and run unit tests
         run: bash ./gradlew --stacktrace :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 
@@ -239,10 +240,62 @@ jobs:
         with:
           retry-on-snapshot-warnings: true
 
+  # The real aioesphomeapi client against the ESPHome server (#38). It is a separate job so that a
+  # skipped test cannot pass unnoticed: the check step fails unless every interop test ran. The
+  # client version is pinned here and in docs/design/esphome.md (46.34.0 was the latest release on
+  # PyPI on 13 December 2026). When the number of interop tests changes, change the 2 below.
+  esphome-interop:
+    name: ESPHome interop (aioesphomeapi)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AIOESPHOMEAPI_VERSION: '46.34.0'
+      EXPECTED_INTEROP_TESTS: '2'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      # The runner image has Python 3. A virtual environment keeps the client out of the system.
+      - name: Install the pinned aioesphomeapi client
+        run: |
+          python3 -m venv "$RUNNER_TEMP/esphome-venv"
+          "$RUNNER_TEMP/esphome-venv/bin/pip" install "aioesphomeapi==$AIOESPHOMEAPI_VERSION"
+          "$RUNNER_TEMP/esphome-venv/bin/python" -c "import importlib.metadata as m; v = m.version('aioesphomeapi'); print('aioesphomeapi', v); assert v == '$AIOESPHOMEAPI_VERSION', v"
+
+      - name: Run the interop tests
+        env:
+          ESPHOME_INTEROP: '1'
+          ESPHOME_PYTHON: ${{ runner.temp }}/esphome-venv/bin/python
+        run: bash ./gradlew --stacktrace :app:testDebugUnitTest --tests 'com.tpn.displaylauncher.esphome.server.EsphomeInteropTest'
+
+      - name: Check that every interop test ran
+        run: python3 scripts/ci/check-interop-results.py "$EXPECTED_INTEROP_TESTS"
+
+      - name: Upload interop test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: esphome-interop-results
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
+
   gate:
     name: PR gate
     if: always()
-    needs: [build, smoke, codeql, dependency-submission, dependency-review]
+    needs: [build, smoke, codeql, dependency-submission, dependency-review, esphome-interop]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -263,8 +316,9 @@ jobs:
           CODEQL: ${{ needs.codeql.result }}
           SUBMISSION: ${{ needs.dependency-submission.result }}
           REVIEW: ${{ needs.dependency-review.result }}
+          INTEROP: ${{ needs.esphome-interop.result }}
         run: |
-          results="build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION"
+          results="build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION esphome-interop=$INTEROP"
           if [ "$EVENT" = "pull_request" ]; then
             results="$results dependency-review=$REVIEW"
           fi
