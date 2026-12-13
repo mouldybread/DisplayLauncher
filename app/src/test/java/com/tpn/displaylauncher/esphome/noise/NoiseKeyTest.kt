@@ -1,5 +1,6 @@
 package com.tpn.displaylauncher.esphome.noise
 
+import java.util.Base64
 import java.util.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -38,7 +39,7 @@ class NoiseKeyTest {
 
     @Test
     fun `the all zero key is refused when read`() {
-        assertNull(NoiseKey.decode(java.util.Base64.getEncoder().encodeToString(ByteArray(32))))
+        assertNull(NoiseKey.decode(Base64.getEncoder().encodeToString(ByteArray(32))))
     }
 
     @Test
@@ -50,8 +51,17 @@ class NoiseKeyTest {
         assertNull(NoiseKey.decode(text.dropLast(1) + "!"))
         assertNull(NoiseKey.decode(" " + text.drop(1)))
         assertNull(NoiseKey.decode(text.dropLast(2) + "\n="))
-        assertNull(NoiseKey.decode(NoiseKey.encode(ByteArray(33) { 1 }).take(44)))
-        assertNull(NoiseKey.decode(java.util.Base64.getEncoder().encodeToString(ByteArray(31) { 1 }) + "AAAA"))
+    }
+
+    @Test
+    fun `text of 44 characters that decodes to another size is refused`() {
+        // 33 bytes make 44 characters with no padding; 31 bytes make 44 with one.
+        val thirtyThree = Base64.getEncoder().encodeToString(ByteArray(33) { 1 })
+        val thirtyOne = Base64.getEncoder().encodeToString(ByteArray(31) { 1 })
+        assertEquals(44, thirtyThree.length)
+        assertEquals(44, thirtyOne.length)
+        assertNull(NoiseKey.decode(thirtyThree))
+        assertNull(NoiseKey.decode(thirtyOne))
     }
 
     @Test
