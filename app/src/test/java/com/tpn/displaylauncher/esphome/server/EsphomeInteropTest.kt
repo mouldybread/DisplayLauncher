@@ -26,6 +26,10 @@ import org.junit.Test
  * esphome_client.py). It launches Beta with the select, launches com.example.alpha with the
  * service, and calls the service with an empty name. The fake backend must record the first two,
  * in that order, and nothing else.
+ *
+ * CP5: when the script prints READY, this test adds the app Gamma. The server must notice (the
+ * test checks every half second, the real server every five), ask the subscribed client to
+ * reconnect, and the script then checks that the select lists Gamma too.
  */
 class EsphomeInteropTest {
     private val identity = DeviceIdentity(name = "dl-interop", macAddress = "02:00:00:00:00:01")
@@ -38,15 +42,17 @@ class EsphomeInteropTest {
     }
 
     @Test
-    fun `the aioesphomeapi client lists the entities and the service, reads the states and launches apps`() {
+    fun `the aioesphomeapi client lists the entities and the service, launches apps, and follows a change of the app list`() {
         assumeInterop()
-        val backend = FakeBackend(
-            initialApps = listOf(AppInfo("Alpha", "com.example.alpha"), AppInfo("Beta", "com.example.beta")),
-            initialRemoteInstall = true
-        )
-        val server = EsphomeServer.start(identity, 0, backend = backend)
+        val alpha = AppInfo("Alpha", "com.example.alpha")
+        val beta = AppInfo("Beta", "com.example.beta")
+        val backend = FakeBackend(initialApps = listOf(alpha, beta), initialRemoteInstall = true)
+        val limits = EsphomeServer.Limits(appCheckMs = 500)
+        val server = EsphomeServer.start(identity, 0, limits, backend)
         try {
-            runClient(server)
+            runClient(server) {
+                backend.appList = listOf(alpha, beta, AppInfo("Gamma", "com.example.gamma"))
+            }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             while (backend.launched.size < 2 && System.nanoTime() < deadline) Thread.sleep(50)
             // The client has finished, so the empty call has been read; give the server a moment to
@@ -69,7 +75,8 @@ class EsphomeInteropTest {
         }
     }
 
-    private fun runClient(server: EsphomeServer, vararg extra: String) {
+    /** Starts the script. [onReady] runs when the script prints READY, on the thread that reads its output. */
+    private fun runClient(server: EsphomeServer, mode: String? = null, onReady: () -> Unit = {}) {
         val python = System.getenv("ESPHOME_PYTHON") ?: "python3"
         val command = listOf(
             python,
@@ -77,14 +84,25 @@ class EsphomeInteropTest {
             server.port.toString(),
             identity.name,
             identity.macAddress
-        ) + extra
+        ) + listOfNotNull(mode)
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
+
+        val output = StringBuffer()
+        val reader = Thread {
+            process.inputStream.bufferedReader().forEachLine { line ->
+                output.append(line).append('\n')
+                if (line == "READY") onReady()
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
 
         if (!process.waitFor(90, TimeUnit.SECONDS)) {
             process.destroyForcibly()
-            fail("The client did not finish in 90 seconds")
+            fail("The client did not finish in 90 seconds:\n$output")
         }
-        val output = process.inputStream.bufferedReader().readText()
+        reader.join(5_000)
         assertEquals("The client failed:\n$output", 0, process.exitValue())
     }
 

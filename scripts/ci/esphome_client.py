@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP4 of #38).
+"""Runs the real aioesphomeapi client against the ESPHome server under test (CP2 to CP5 of #38).
 
 Usage: esphome_client.py PORT EXPECTED_NAME EXPECTED_MAC [MODE]
 
@@ -7,9 +7,16 @@ Without a mode it connects over plaintext the way Home Assistant does (with the 
 MAC address checked), reads the API version and the device info, lists the entities (the Launch app
 select with the options Alpha and Beta, the Remote install binary sensor) and the service
 launch_app, subscribes to states and reads both, sends a launch command for the option Beta, calls
-the service launch_app for com.example.alpha, calls it again with an empty package name (which the
-server must refuse), and disconnects. The test that starts this script checks that the server's fake
-backend recorded exactly the two launches, Beta and then Alpha.
+the service launch_app for com.example.alpha, and calls it again with an empty package name (which
+the server must refuse).
+
+Then (CP5) it prints the line READY and waits for the server to disconnect it. The test that starts
+this script reads that line and adds the app Gamma to the fake backend; the server must notice,
+and ask the subscribed client to reconnect. The script then connects again, lists the entities, and
+checks that the select now has the options Alpha, Beta and Gamma. It disconnects.
+
+The test that starts this script checks that the server's fake backend recorded exactly the two
+launches, Beta and then Alpha.
 
 With the mode "plaintext-refused" the server is in the release configuration (plaintext not
 allowed). The client must fail to connect, and the script fails if it connects.
@@ -20,10 +27,11 @@ The client version is pinned in .github/workflows/pr.yml and in docs/design/esph
 used here were read in aioesphomeapi v46.34.0 (and in Stream Viewer's script for it): APIClient(
 address, port, password, client_info=..., expected_name=..., expected_mac=..., noise_psk=...),
 connect(login=True), api_version, device_info(), list_entities_services(), subscribe_states(),
-select_command(), execute_service() and disconnect(). subscribe_states, select_command and
-execute_service may be plain functions or coroutines in a given release, so the result is awaited
-only when it can be awaited. If a call is not as expected, this script fails and the message says
-which one.
+select_command(), execute_service(), is_connected and disconnect(). subscribe_states,
+select_command and execute_service may be plain functions or coroutines in a given release, so the
+result is awaited only when it can be awaited. The disconnect is detected by polling is_connected,
+which does not depend on the signature of the stop callback. If a call is not as expected, this
+script fails and the message says which one.
 """
 
 import asyncio
@@ -39,11 +47,13 @@ EXPECTED_MODEL = "Android app"
 EXPECTED_MANUFACTURER = "Display Launcher"
 
 EXPECTED_OPTIONS = ["Alpha", "Beta"]
+EXPECTED_OPTIONS_AFTER_CHANGE = ["Alpha", "Beta", "Gamma"]
 OPTION_TO_LAUNCH = "Beta"
 SERVICE_NAME = "launch_app"
 SERVICE_ARGUMENT = "package_name"
 PACKAGE_TO_LAUNCH = "com.example.alpha"
 ENTITY_CATEGORY_DIAGNOSTIC = 2
+DISCONNECT_WAIT_SECONDS = 40
 
 MODES = ("", "plaintext-refused")
 
@@ -56,6 +66,18 @@ def check(condition: bool, message: str) -> None:
 async def maybe_await(result) -> None:
     if inspect.isawaitable(result):
         await result
+
+
+def make_client(port: int, name: str, mac: str) -> APIClient:
+    return APIClient(
+        "127.0.0.1",
+        port,
+        None,
+        client_info="esphome-interop-test",
+        expected_name=name,
+        expected_mac=mac.replace(":", "").lower(),
+        noise_psk=None,
+    )
 
 
 async def connect(client: APIClient) -> None:
@@ -154,16 +176,37 @@ async def check_entities_and_service(client: APIClient) -> None:
     await maybe_await(client.execute_service(service, {SERVICE_ARGUMENT: ""}))
 
 
+async def wait_for_disconnect(client: APIClient) -> None:
+    """Waits for the server to end the connection, as it does when the app list changes (CP5)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + DISCONNECT_WAIT_SECONDS
+    while client.is_connected:
+        if loop.time() > deadline:
+            raise AssertionError(
+                f"the server did not disconnect the client in {DISCONNECT_WAIT_SECONDS} seconds"
+            )
+        await asyncio.sleep(0.2)
+
+
+async def check_new_list(port: int, name: str, mac: str) -> None:
+    client = make_client(port, name, mac)
+    await connect(client)
+    try:
+        entities, services = await client.list_entities_services()
+        by_id = {entity.object_id: entity for entity in entities}
+        check("launch_app" in by_id, f"the select is missing after the reconnect: {sorted(by_id)}")
+        options = list(by_id["launch_app"].options)
+        check(
+            options == EXPECTED_OPTIONS_AFTER_CHANGE,
+            f"options after the change are {options!r}, expected {EXPECTED_OPTIONS_AFTER_CHANGE!r}",
+        )
+        check(len(list(services)) == 1, f"expected 1 service after the reconnect, got {len(list(services))}")
+    finally:
+        await client.disconnect()
+
+
 async def run(port: int, name: str, mac: str, mode: str) -> None:
-    client = APIClient(
-        "127.0.0.1",
-        port,
-        None,
-        client_info="esphome-interop-test",
-        expected_name=name,
-        expected_mac=mac.replace(":", "").lower(),
-        noise_psk=None,
-    )
+    client = make_client(port, name, mac)
     if mode == "plaintext-refused":
         await expect_refused(client, name)
         return
@@ -190,11 +233,18 @@ async def run(port: int, name: str, mac: str, mode: str) -> None:
         check(info.manufacturer == EXPECTED_MANUFACTURER, f"manufacturer is {info.manufacturer!r}")
 
         await check_entities_and_service(client)
+
+        # The test adds the app Gamma when it reads this line; the server then ends our connection.
+        print("READY", flush=True)
+        await wait_for_disconnect(client)
     finally:
         await client.disconnect()
 
-    check(not client.is_connected, "the client is still connected after disconnect()")
-    print(f"OK: {name} {mac} API {version.major}.{version.minor}, 2 entities, 1 service, 2 launches sent")
+    await check_new_list(port, name, mac)
+    print(
+        f"OK: {name} {mac} API {version.major}.{version.minor}, 2 entities, 1 service, 2 launches sent, "
+        "reconnected after the app list changed"
+    )
 
 
 def main() -> int:
