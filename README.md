@@ -21,7 +21,7 @@ The web interface and every API endpoint except `GET /api/health` need the devic
 - Scripts and Home Assistant send the code in an `X-Access-Code` header on every request.
 - Five wrong codes from one address lock that address out for a minute, doubling up to an hour. Twenty wrong codes in ten minutes lock everyone out for the rest of that window.
 - **New code** in the settings overlay replaces the code and logs out every browser.
-- Remote APK install and uninstall are off until you turn on **Remote install** in the settings overlay.
+- Remote APK install and uninstall are off until you turn on **Remote install**, in the settings overlay on the device or with the **Remote install** button in the web interface (it asks first). Anyone who has the access code can use that button.
 - **Web server** in the settings overlay turns remote control off entirely.
 
 > [!WARNING]
@@ -73,7 +73,7 @@ To open the settings interface on a headless display:
 3. The overlay shows the web address and the access code, with these buttons:
    - **New code**: press twice to replace the code. Every browser is logged out and every script needs the new code.
    - **Web server: On/Off**: turns the web server and API on or off.
-   - **Remote install: On/Off**: allows APK upload and uninstall from the web interface and API. Off by default.
+   - **Remote install: On/Off**: allows APK upload and uninstall from the web interface and API. Off by default. The web interface has the same switch.
 4. Select **"Hide UI"** to return to headless mode.
 
 

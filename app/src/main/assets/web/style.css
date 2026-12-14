@@ -307,3 +307,5 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     height: 1px;
     opacity: 0;
 }
+/* Install APK sits below the app list and above the ESPHome box (CP10 of issue 38). */
+.upload-section { margin-top: 20px; margin-bottom: 0; }

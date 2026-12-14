@@ -322,7 +322,7 @@ See [Intent Extras Reference](#intent-extras-reference) for how values are typed
 
 ### POST /api/uninstall
 
-Trigger the uninstall dialog for an application. Needs **Remote install** turned on in the settings overlay; otherwise `403`.
+Trigger the uninstall dialog for an application. Needs **Remote install** turned on (in the settings overlay, or with `POST /api/remote-install`); otherwise `403`.
 
 **Request:**
 
@@ -372,7 +372,7 @@ Content-Type: application/json
 
 ### POST /api/upload-apk
 
-Upload and install an APK file. Needs **Remote install** turned on in the settings overlay; otherwise `403`.
+Upload and install an APK file. Needs **Remote install** turned on (in the settings overlay, or with `POST /api/remote-install`); otherwise `403`.
 
 **Request:**
 
@@ -431,6 +431,43 @@ curl -X POST http://192.168.1.100:9091/api/upload-apk -H 'X-Access-Code: 123456'
 
 ---
 
+### POST /api/remote-install
+
+Turns **Remote install** on or off. While it is on, `POST /api/uninstall` and `POST /api/upload-apk` work and installer intents are allowed; while it is off they answer `403`. The control panel's **Remote install** button uses this route. The same setting can be changed in the settings overlay on the device, and `GET /api/settings` shows its current value.
+
+```http
+POST /api/remote-install HTTP/1.1
+Host: [device-ip]:9091
+X-Access-Code: 123456
+Content-Type: application/json
+
+{
+  "enabled": true
+}
+```
+
+`enabled` must be the JSON value `true` or `false`. A missing field, a string, a number or `null` is refused with `400` and changes nothing. The route works while Remote install is off, which is how it is turned on.
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "message": "Remote install turned on",
+  "remotePackageOps": true
+}
+```
+
+> [!WARNING]
+> Anyone who has the access code can turn Remote install on with this route, over plain HTTP. An install or uninstall still only opens a dialog on the device, and someone there has to confirm it (`202`).
+
+**Status Codes:**
+- `200 OK` - The setting was saved
+- `400` - Invalid JSON, or `enabled` is not `true` or `false`
+- `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
+- `503` - Remote install control is not available
+
+***
 ### GET /api/esphome/status
 
 Shows whether the ESPHome server (the native API that Home Assistant connects to, on port 6053) is on and what it is doing. The control panel's ESPHome box reads this every 5 seconds while it is open. It never contains the encryption key.

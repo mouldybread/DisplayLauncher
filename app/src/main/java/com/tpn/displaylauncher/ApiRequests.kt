@@ -27,6 +27,8 @@ data class UninstallRequest(val packageName: String)
 
 data class EsphomeSettingsRequest(val enabled: Boolean)
 
+data class RemoteInstallRequest(val enabled: Boolean)
+
 /**
  * Reads and validates request bodies into typed requests. Contains no Android code and does no
  * I/O: a body that could not be read arrives as null. Every Invalid result is a 400.
@@ -97,6 +99,16 @@ object ApiRequests {
      */
     fun checkPackageName(value: String?): ParseResult<String> =
         if (value.isNullOrEmpty()) ParseResult.Invalid(PACKAGE_REQUIRED) else ParseResult.Ok(value)
+
+    /**
+     * The Remote install switch, read the same strict way as the ESPHome switch: `enabled` must be
+     * true or false, so the setting only changes on purpose.
+     */
+    fun remoteInstall(body: String?): ParseResult<RemoteInstallRequest> =
+        when (val parsed = esphomeSettings(body)) {
+            is ParseResult.Invalid -> parsed
+            is ParseResult.Ok -> ParseResult.Ok(RemoteInstallRequest(parsed.value.enabled))
+        }
 
     /** The access code from a login body, sent as JSON or as a form field. Null if there is none. */
     fun loginCode(body: String, contentType: String?): String? {

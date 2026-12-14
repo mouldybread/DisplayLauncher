@@ -23,7 +23,7 @@ Out of scope: issues that need an already-compromised device, and the behavior o
 
 ## Web interface and API
 
-The web server asks for a 6-digit access code, which is shown in the settings overlay on the device. Remote APK install and uninstall are a separate setting that is off by default. [API.md](API.md) describes the authentication, the rate limits and the request checks (Host, Origin and request size).
+The web server asks for a 6-digit access code, which is shown in the settings overlay on the device. Remote APK install and uninstall are a separate setting that is off by default. It can be changed in the settings overlay on the device or, with the access code, from the web interface (`POST /api/remote-install`). [API.md](API.md) describes the authentication, the rate limits and the request checks (Host, Origin and request size).
 
 Reports about these are especially useful:
 

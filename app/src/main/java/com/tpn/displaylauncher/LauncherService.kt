@@ -235,6 +235,7 @@ class LauncherService : Service() {
             actions = AppLauncher(applicationContext),
             access = settings.access,
             packageOpsEnabled = { settings.remotePackageOps },
+            changePackageOps = { settings.remotePackageOps = it },
             assets = { path -> readAsset(path) },
             tempDir = java.io.File(cacheDir, "http-tmp"),
             esphome = esphomeControl,
