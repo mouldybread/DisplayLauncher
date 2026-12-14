@@ -74,6 +74,7 @@ To open the settings interface on a headless display:
    - **New code**: press twice to replace the code. Every browser is logged out and every script needs the new code.
    - **Web server: On/Off**: turns the web server and API on or off.
    - **Remote install: On/Off**: allows APK upload and uninstall from the web interface and API. Off by default.
+   - **ESPHome: On/Off**: turns the ESPHome server on or off. Home Assistant connects to it. Off by default.
 4. Select **"Hide UI"** to return to headless mode.
 
 
