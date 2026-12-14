@@ -131,6 +131,9 @@ class EsphomeServer private constructor(
 
     val port: Int get() = serverSocket.localPort
 
+    /** How many clients have connected and are not yet closed. */
+    val clientCount: Int get() = sessions.size
+
     private val services: List<UserService> = backend?.let { LauncherServices.build(it) } ?: emptyList()
     private val clients: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val sessions = ConcurrentHashMap<Socket, Session>()
