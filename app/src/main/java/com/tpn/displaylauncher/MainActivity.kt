@@ -95,8 +95,9 @@ class MainActivity : ComponentActivity() {
         const val BTN_NEW_CODE = 2
         const val BTN_WEB_SERVER = 3
         const val BTN_REMOTE_INSTALL = 4
-        const val BTN_HIDE = 5
-        const val BUTTON_COUNT = 6
+        const val BTN_ESPHOME = 5
+        const val BTN_HIDE = 6
+        const val BUTTON_COUNT = 7
 
         // How long the failed-launch message stays up.
         const val MESSAGE_MS = 4000L
@@ -163,7 +164,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    /** Asks the service to apply the web server setting now. */
+    /** Asks the service to apply the web server and ESPHome settings now. */
     private fun applyServiceSettings() {
         val intent = Intent(this, LauncherService::class.java).setAction(LauncherService.ACTION_APPLY_SETTINGS)
         startForegroundService(intent)
@@ -218,6 +219,7 @@ class MainActivity : ComponentActivity() {
         var accessCode by remember { mutableStateOf(settings.access.getOrCreateCode()) }
         var webServerOn by remember { mutableStateOf(settings.webServerEnabled) }
         var remoteInstallOn by remember { mutableStateOf(settings.remotePackageOps) }
+        var esphomeOn by remember { mutableStateOf(settings.esphome.enabled) }
         var confirmNewCode by remember { mutableStateOf(false) }
         var launchMessage by remember { mutableStateOf<String?>(null) }
 
@@ -243,6 +245,11 @@ class MainActivity : ComponentActivity() {
                 BTN_REMOTE_INSTALL -> {
                     remoteInstallOn = !remoteInstallOn
                     settings.remotePackageOps = remoteInstallOn
+                }
+                BTN_ESPHOME -> {
+                    esphomeOn = !esphomeOn
+                    settings.esphome.enabled = esphomeOn
+                    applyServiceSettings()
                 }
                 BTN_HIDE -> showUI = false
             }
@@ -300,6 +307,7 @@ class MainActivity : ComponentActivity() {
             launchMessage = null
             if (showUI) {
                 accessCode = settings.access.getOrCreateCode()
+                esphomeOn = settings.esphome.enabled
                 try {
                     focusRequester.requestFocus()
                 } catch (e: Exception) {
@@ -510,6 +518,9 @@ class MainActivity : ComponentActivity() {
                         }
                         OverlayButton(BTN_REMOTE_INSTALL, selectedIndex, if (remoteInstallOn) "Remote install: On" else "Remote install: Off") {
                             activate(BTN_REMOTE_INSTALL)
+                        }
+                        OverlayButton(BTN_ESPHOME, selectedIndex, if (esphomeOn) "ESPHome: On" else "ESPHome: Off") {
+                            activate(BTN_ESPHOME)
                         }
                         OverlayButton(BTN_HIDE, selectedIndex, "Hide UI") { activate(BTN_HIDE) }
                     }

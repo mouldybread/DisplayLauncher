@@ -27,6 +27,7 @@
     --indicator: #28a745;
     --header-btn-bg: rgba(255, 255, 255, 0.2);
     --header-btn-border: rgba(255, 255, 255, 0.6);
+    --header-btn-active-bg: rgba(0, 0, 0, 0.3);
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] {
@@ -58,6 +59,7 @@
     --indicator: #4caf50;
     --header-btn-bg: rgba(255, 255, 255, 0.12);
     --header-btn-border: rgba(255, 255, 255, 0.45);
+    --header-btn-active-bg: rgba(0, 0, 0, 0.45);
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]):not([data-theme="dark"]) {
@@ -88,6 +90,7 @@
         --indicator: #4caf50;
         --header-btn-bg: rgba(255, 255, 255, 0.12);
         --header-btn-border: rgba(255, 255, 255, 0.45);
+        --header-btn-active-bg: rgba(0, 0, 0, 0.45);
     }
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -254,3 +257,60 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 .login-form label { font-weight: 600; color: var(--text); }
 .code-input { letter-spacing: 0.3em; font-size: 24px; text-align: center; margin-bottom: 0; }
 .hint { font-size: 13px; color: var(--text-muted); }
+.esphome-box {
+    margin-top: 20px;
+    padding: 20px;
+    background: var(--surface);
+    border-radius: 8px;
+    border: 1px solid var(--border);
+}
+.esphome-box h2 {
+    font-size: 18px;
+    margin-bottom: 12px;
+    color: var(--text);
+}
+.esphome-box .message { margin-bottom: 0; }
+.esphome-facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 16px;
+    margin-bottom: 8px;
+    font-size: 14px;
+}
+.esphome-facts dt { color: var(--text-muted); }
+.esphome-facts dd { color: var(--text); overflow-wrap: anywhere; }
+.esphome-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 12px 0;
+}
+.esphome-key {
+    display: block;
+    margin-top: 6px;
+    padding: 10px 12px;
+    background: var(--input-bg);
+    color: var(--input-text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-family: monospace;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.launch-btn:disabled, .uninstall-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
+    transform: none;
+}
+.clip-area {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+}
+/* Install APK sits below the app list and above the ESPHome box (CP10 of issue 38). */
+.upload-section { margin-top: 20px; margin-bottom: 0; }
+/* The ESPHome button is darker while its box is open. */
+.theme-toggle.active { background: var(--header-btn-active-bg); }

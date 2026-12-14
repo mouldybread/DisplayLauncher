@@ -25,6 +25,8 @@ data class IntentRequest(
 
 data class UninstallRequest(val packageName: String)
 
+data class EsphomeSettingsRequest(val enabled: Boolean)
+
 /**
  * Reads and validates request bodies into typed requests. Contains no Android code and does no
  * I/O: a body that could not be read arrives as null. Every Invalid result is a 400.
@@ -32,6 +34,7 @@ data class UninstallRequest(val packageName: String)
 object ApiRequests {
     const val INVALID_JSON = "Invalid JSON body"
     const val PACKAGE_REQUIRED = "Package name is required"
+    const val ENABLED_REQUIRED = "enabled must be true or false"
     const val ACTION_VIEW = "android.intent.action.VIEW"
 
     private val gson = Gson()
@@ -74,6 +77,27 @@ object ApiRequests {
         }
     }
 
+    /**
+     * The ESPHome switch: a JSON object whose `enabled` is true or false. A missing field, a string
+     * such as "true", a number and null are all refused, so the setting only changes on purpose.
+     */
+    fun esphomeSettings(body: String?): ParseResult<EsphomeSettingsRequest> {
+        val json = parseJson(body) ?: return ParseResult.Invalid(INVALID_JSON)
+        val value = json.get("enabled")
+        if (value == null || !value.isJsonPrimitive || !value.asJsonPrimitive.isBoolean) {
+            return ParseResult.Invalid(ENABLED_REQUIRED)
+        }
+        return ParseResult.Ok(EsphomeSettingsRequest(value.asBoolean))
+    }
+
+    /**
+     * The one rule for a package name: it must be there and not empty. The HTTP routes and the
+     * ESPHome launch_app service (#38) both use it, so a name one of them refuses the other
+     * refuses too. It does not check that the app is installed; the launch does that (NotFound).
+     */
+    fun checkPackageName(value: String?): ParseResult<String> =
+        if (value.isNullOrEmpty()) ParseResult.Invalid(PACKAGE_REQUIRED) else ParseResult.Ok(value)
+
     /** The access code from a login body, sent as JSON or as a form field. Null if there is none. */
     fun loginCode(body: String, contentType: String?): String? {
         if (contentType?.contains("application/json", ignoreCase = true) == true) {
@@ -108,10 +132,7 @@ object ApiRequests {
     private fun packageName(json: JsonObject): ParseResult<String> {
         return when (val field = text(json, "packageName")) {
             is ParseResult.Invalid -> field
-            is ParseResult.Ok -> {
-                val value = field.value
-                if (value.isNullOrEmpty()) ParseResult.Invalid(PACKAGE_REQUIRED) else ParseResult.Ok(value)
-            }
+            is ParseResult.Ok -> checkPackageName(field.value)
         }
     }
 

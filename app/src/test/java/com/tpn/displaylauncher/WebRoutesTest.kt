@@ -20,12 +20,20 @@ class WebRoutesTest {
     @Test
     fun assetTablesKeepTheirPathsAndTypes() {
         assertEquals(setOf("/login.js", "/session.js", "/theme.js", "/style.css"), WebAssets.PUBLIC.keys)
-        assertEquals(setOf("/", "/app.js"), WebAssets.PROTECTED.keys)
+        assertEquals(setOf("/", "/app.js", "/esphome.js"), WebAssets.PROTECTED.keys)
         assertEquals(WebAssets.MIME_CSS, WebAssets.PUBLIC.getValue("/style.css").mime)
         assertEquals(WebAssets.MIME_JS, WebAssets.PUBLIC.getValue("/theme.js").mime)
         assertEquals(WebAssets.MIME_JS, WebAssets.PROTECTED.getValue("/app.js").mime)
+        assertEquals(WebAssets.MIME_JS, WebAssets.PROTECTED.getValue("/esphome.js").mime)
+        assertEquals("web/esphome.js", WebAssets.PROTECTED.getValue("/esphome.js").path)
         assertEquals("web/index.html", WebAssets.PROTECTED.getValue("/").path)
         assertEquals("web/login.html", WebAssets.LOGIN_PAGE.path)
+    }
+
+    @Test
+    fun theEsphomeScriptIsNotPublic() {
+        // It is code for the control panel only; the login page does not need it.
+        assertNull(WebAssets.PUBLIC["/esphome.js"])
     }
 
     @Test

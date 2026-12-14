@@ -19,7 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * HTTP API and web UI on port 9091. Every request passes the guard pipeline in [serve] before
  * any body is read; see docs/design/remote-auth.md. Bodies are validated by [ApiRequests], the
  * browser files come from [WebAssets], and the authenticated routes are listed in [routes].
- * Statuses and result mapping are described in docs/design/http-api.md.
+ * Statuses and result mapping are described in docs/design/http-api.md. The four ESPHome routes
+ * (CP8 of #38) ask [esphome] for what they show and do; see docs/design/esphome-ui.md.
  */
 class LauncherWebServer(
     port: Int,
@@ -29,6 +30,7 @@ class LauncherWebServer(
     private val assets: (String) -> String?,
     tempDir: File,
     private val allowedHosts: () -> Collection<String> = ::localHostnames,
+    private val esphome: EsphomeControl? = null,
 ) : NanoHTTPD(port) {
 
     private val gson = Gson()
@@ -44,6 +46,10 @@ class LauncherWebServer(
             Route("/api/uninstall", post = true, needsPackageOps = true) { uninstallApp(it.session, it.length) },
             Route("/api/upload-apk", post = true, needsPackageOps = true) { uploadApk(it.session) },
             Route("/api/logout", post = true) { logout(it.session) },
+            Route("/api/esphome/status", post = false) { esphomeStatus() },
+            Route("/api/esphome/settings", post = true) { esphomeSettings(it.session, it.length) },
+            Route("/api/esphome/key", post = false) { esphomeKey() },
+            Route("/api/esphome/regenerate-key", post = true) { esphomeRegenerateKey() },
         )
     )
 
@@ -275,6 +281,59 @@ class LauncherWebServer(
         } finally {
             uploadInProgress.set(false)
         }
+    }
+
+    // ---- ESPHome (CP8 of #38) -------------------------------------------------------------
+    // The key leaves this server only in the answers of the key route and the regenerate route.
+    // It is never logged: the log lines here name the route and nothing else.
+
+    private fun statusFields(status: EsphomeStatus): Map<String, Any> = linkedMapOf(
+        "enabled" to status.enabled,
+        "running" to status.running,
+        "name" to status.name,
+        "port" to status.port,
+        "clients" to status.clients,
+    )
+
+    private fun esphomeUnavailable(): Response =
+        failure(Response.Status.SERVICE_UNAVAILABLE, "ESPHome control is not available.")
+
+    private fun esphomeStatus(): Response {
+        val control = esphome ?: return esphomeUnavailable()
+        return newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(statusFields(control.status())))
+    }
+
+    private fun esphomeSettings(session: IHTTPSession, length: Long?): Response {
+        val control = esphome ?: return esphomeUnavailable()
+        val request = when (val parsed = ApiRequests.esphomeSettings(readBodyOrNull(session, length))) {
+            is ParseResult.Ok -> parsed.value
+            is ParseResult.Invalid -> return failure(Response.Status.BAD_REQUEST, parsed.message)
+        }
+        val status = control.setEnabled(request.enabled)
+        Log.i(TAG, "ESPHome turned ${if (request.enabled) "on" else "off"} from the web page")
+        val body = mapOf<String, Any>(
+            "success" to true,
+            "message" to if (request.enabled) "ESPHome turned on" else "ESPHome turned off",
+        ) + statusFields(status)
+        return newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(body))
+    }
+
+    private fun esphomeKey(): Response {
+        val control = esphome ?: return esphomeUnavailable()
+        return newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(mapOf("key" to control.key())))
+    }
+
+    private fun esphomeRegenerateKey(): Response {
+        val control = esphome ?: return esphomeUnavailable()
+        val change = control.regenerateKey()
+        Log.i(TAG, "The ESPHome key was replaced (${change.disconnected} client(s) disconnected)")
+        val body = mapOf<String, Any>(
+            "success" to true,
+            "message" to "New key saved",
+            "key" to change.key,
+            "disconnected" to change.disconnected,
+        )
+        return newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(body))
     }
 
     // ---- Helpers --------------------------------------------------------------------------

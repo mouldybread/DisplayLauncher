@@ -17,6 +17,7 @@
                     <p class="subtitle">Control Panel - Launch apps remotely via API</p>
                 </div>
                 <div class="header-actions">
+                    <button type="button" id="esphomeBtn" class="theme-toggle" aria-expanded="false" aria-controls="esphomeBox">ESPHome</button>
                     <button type="button" id="themeToggle" class="theme-toggle">🌓 Auto</button>
                     <button type="button" id="logoutBtn" class="logout-btn">Log out</button>
                 </div>
@@ -25,17 +26,43 @@
         <div class="content">
             <div id="message" class="message"></div>
 
+            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
+            <div id="appList" class="loading">Loading apps...</div>
+
             <div id="uploadSection" class="upload-section hidden">
                 <h2>📦 Install APK</h2>
                 <input type="file" id="apkFile" accept=".apk" class="file-input">
                 <button type="button" id="uploadBtn" class="launch-btn">Upload &amp; Install</button>
             </div>
 
-            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
-            <div id="appList" class="loading">Loading apps...</div>
+            <section id="esphomeBox" class="esphome-box hidden" aria-label="ESPHome">
+                <h2>ESPHome</h2>
+                <dl class="esphome-facts">
+                    <dt>Status</dt>
+                    <dd id="esphomeState">Loading...</dd>
+                    <dt>Device name</dt>
+                    <dd id="esphomeName">-</dd>
+                    <dt>Port</dt>
+                    <dd id="esphomePort">-</dd>
+                    <dt>Connected clients</dt>
+                    <dd id="esphomeClients">-</dd>
+                </dl>
+                <div class="esphome-actions">
+                    <button type="button" id="esphomeToggle" class="launch-btn">Turn on</button>
+                </div>
+                <p class="hint">Encryption key to enter in Home Assistant</p>
+                <code id="esphomeKey" class="esphome-key">Hidden</code>
+                <div class="esphome-actions">
+                    <button type="button" id="esphomeShow" class="launch-btn">Show</button>
+                    <button type="button" id="esphomeCopy" class="launch-btn">Copy</button>
+                    <button type="button" id="esphomeRegen" class="uninstall-btn">Regenerate key</button>
+                </div>
+                <div id="esphomeMessage" class="message" role="status"></div>
+            </section>
         </div>
     </div>
     <script src="/session.js"></script>
+    <script src="/esphome.js"></script>
     <script src="/app.js"></script>
 </body>
 </html>
