@@ -9,6 +9,7 @@ A headless Android launcher designed for digital signage, kiosks, and remote dis
 - Remote APK upload, installation, and package removal (opt-in, off by default).
 - Six-digit access code for the web interface and API.
 - Intent parameter passing (actions, data URIs, and extra key-value pairs).
+- Appears in Home Assistant as an ESPHome device (opt-in, off by default), with an app select and a launch service. See [docs/esphome.md](./docs/esphome.md).
 
 <br clear="right">
 
@@ -24,7 +25,7 @@ The web interface and every API endpoint except `GET /api/health` need the devic
 - **Web server** in the settings overlay turns remote control off entirely.
 
 > [!WARNING]
-> The server uses plain HTTP. Anyone who can watch traffic on your network can read the code and session cookies. Use it only on a network you trust, and do not expose port 9091 to the internet or port-forward it. See [SECURITY.md](./SECURITY.md).
+> The server uses plain HTTP. Anyone who can watch traffic on your network can read the code and session cookies. Use it only on a network you trust, and do not expose port 9091, or the ESPHome port 6053, to the internet or port-forward them. See [SECURITY.md](./SECURITY.md).
 
 ### Upgrading from 0.3.x
 
@@ -220,5 +221,6 @@ requests.post('http://192.168.1.100:9091/api/launch',
 
 - **[API Reference](./API.md)** - Detailed REST API endpoint specification.
 - **[Home Assistant Integration Guide](./HomeAssistant.md)** - Integration examples for automation platforms.
+- **[ESPHome Guide](./docs/esphome.md)** - Add the device to Home Assistant as an ESPHome device, with an encryption key.
 - **[Security Policy](./SECURITY.md)** - Security model and how to report a vulnerability.
 - **[Releasing](./docs/releasing.md)** - How releases are built, signed, attested and verified.

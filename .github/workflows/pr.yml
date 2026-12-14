@@ -24,6 +24,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The one place the aioesphomeapi client is pinned: the esphome-interop job and the emulator test
+  # (scripts/ci/esphome-emulator-test.sh) both use it. It is also written in docs/design/esphome.md.
+  AIOESPHOMEAPI_VERSION: '46.34.0'
+
 jobs:
   build:
     name: Build, lint and unit tests
@@ -145,6 +150,8 @@ jobs:
       # boot retry; add one only if boots turn flaky. The script's own failures are never retried.
       # The runner runs each line of `script` on its own and stops at the first one that fails.
       # The overlay test (#22) runs second, after the HTTP checks.
+      # The ESPHome test (CP9 of #38) runs third. It needs the installed app, and it waits out the
+      # lockout that the first script ends with.
       - name: Run smoke test on an Android TV emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -157,6 +164,7 @@ jobs:
           script: |
             bash scripts/ci/smoke-test.sh
             bash scripts/ci/overlay-test.sh
+            bash scripts/ci/esphome-emulator-test.sh
 
       - name: Upload smoke test results
         if: always()
@@ -255,7 +263,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      AIOESPHOMEAPI_VERSION: '46.34.0'
       EXPECTED_INTEROP_TESTS: '2'
     steps:
       - name: Checkout code
