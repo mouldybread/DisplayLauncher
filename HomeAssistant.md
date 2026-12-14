@@ -417,6 +417,12 @@ script:
 
 
 
+## ESPHome (native API)
+
+Besides the REST commands, Display Launcher can appear in Home Assistant as an ESPHome device. It is off by default. Turn it on in the control panel (the **ESPHome** button), copy the encryption key, and add the device in Home Assistant (**Settings > Devices & services**). Home Assistant then gets an app select, a Remote install sensor and a `launch_app` service, without the access code. The REST commands above keep working. See the [ESPHome guide](./docs/esphome.md).
+
+The key is the only protection of port 6053, so keep it as private as the access code, and do not expose port 6053 to the internet.
+
 ## Troubleshooting
 
 ### Connection & Execution Errors

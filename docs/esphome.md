@@ -55,8 +55,7 @@ on it.
 
 Press **Regenerate key** in the box, and press it again within 3 seconds to confirm. The new key is
 saved first, and then every connected client is disconnected. The box shows the new key and how many
-clients were disconnected. Home Assistant cannot connect again until you enter the new key: open the
-device's ESPHome entry in Home Assistant and use **Reconfigure**, or remove and add the device. The old
+clients were disconnected. Home Assistant cannot connect again until it has the new key. It should ask for it, or you can remove the device and add it again. The old
 key stops working for every client at once.
 
 ## Turn it off

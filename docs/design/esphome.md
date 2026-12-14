@@ -95,15 +95,17 @@ Dropped, and why:
 
 - `.github/workflows/pr.yml` ran only for pull requests into `master`. CP0 adds `feature/esphome-integration` to `pull_request.branches`, so checkpoint PRs get the checks. Remove it again when the integration branch is merged.
 - The emulator job (`smoke`) is skipped when the PR base is not `master`. The `gate` job counts a skipped job as a failure, so it accepts a skipped `smoke` only for a non-draft PR whose base is not `master`. Every other job, including `build`, `codeql` and `dependency-review`, still has to succeed.
-- The interop job (`esphome-interop`) and its skip guard start in CP2 and are completed in CP9.
+- The interop job (`esphome-interop`) runs the pinned `aioesphomeapi` client (46.34.0, set once at the top of `pr.yml`) against the server on the JVM in the release configuration: an encrypted connect with the right key, a wrong key refused (reported as `InvalidEncryptionKeyAPIError`), and plaintext refused. `check-interop-results.py` fails the job unless exactly the expected number of tests ran and none was skipped, and the job is in the `needs` list of `gate`.
+- The emulator job (`smoke`, API 29 and 34, only on pull requests into `master`) also runs `scripts/ci/esphome-emulator-test.sh` (CP9). It turns ESPHome on through `POST /api/esphome/settings`, reads the key from `GET /api/esphome/key`, and connects through `adb forward` to port 6053 with the real client. This is the first run of the X25519 and ChaCha20-Poly1305 code on Android. It also checks the connected client count, regenerates the key (the old key must be refused and the new one accepted) and turns ESPHome off.
 
 ## Tests that touch this work
 
-- `WebRoutesTest` asserts that `WebAssets.PROTECTED.keys` is exactly `/` and `/app.js`. CP8 adds `/esphome.js` and must change that assertion.
+- `WebRoutesTest` asserts the asset tables. CP8 added `/esphome.js` to `WebAssets.PROTECTED` and changed the assertion.
 - `BackupRulesTest` checks that `remote_access.xml` is excluded from backup and device transfer. The ESPHome settings, name, MAC and key are stored in that file, so they are covered.
 - Neither test compares the route table with `API.md`. `LauncherWebServerTest` was not read in this checkpoint; CP8 reads it before it changes the route table. `scripts/ci/ha-contract.py` reads `API.md` and `HomeAssistant.md` and must keep passing.
 
 ## Not verified
 
-- This checkpoint's Kotlin and workflow change have not been built or run. CI is the first check.
+- The emulator test and the `pr.yml` change that runs it (CP9) have not been run: that job runs only on the final pull request into `master`.
+- Discovery, the device name Home Assistant shows, and everything about a real Home Assistant are checked by hand with `docs/design/esphome-cp9-checklist.md`. No automated test covers them.
 - The 1.19 value is read from documentation of the source, not from the tag's file. Home Assistant is the final check (CP9).

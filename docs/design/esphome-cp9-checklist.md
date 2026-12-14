@@ -69,8 +69,7 @@ Fill in the results table at the end. Do not paste the key anywhere in it.
 - [ ] A wrong key (change one character when adding the device) is refused, and Home Assistant says the
       key is wrong.
 - [ ] **Regenerate key**: the first press asks, the second within 3 seconds saves a new key. Home
-      Assistant is disconnected, cannot connect with the old key, and connects after **Reconfigure** with
-      the new one. The box said how many clients were disconnected.
+      Assistant is disconnected, cannot connect with the old key, and connects once it is given the new key (or after the device is removed and added again). The box said how many clients were disconnected.
 
 ### Restarts and the network
 
