@@ -28,7 +28,7 @@ Fill in the results table at the end. Do not paste the key anywhere in it.
 ### Turning it on
 
 - [ ] ESPHome is off by default: the box says **Off** and Home Assistant does not list the device.
-- [ ] **Turn on** shows **On, running**, the name and port 6053.
+- [ ] **Turn on** shows **On, running**, the name and the port (6053, or the next free port).
 - [ ] **Show** shows a 44 character key, and it disappears after 60 seconds.
 - [ ] **Copy** puts the key on the clipboard without showing it, in the browser used here (plain HTTP).
 

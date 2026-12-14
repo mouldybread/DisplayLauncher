@@ -12,7 +12,7 @@ The app speaks the ESPHome native API and advertises itself over mDNS, so Home A
 - X25519 is written in Kotlin (RFC 7748) and tested with the RFC vectors. ChaCha20-Poly1305, SHA-256 and HMAC come from the platform. No new dependency.
 - The key shown in the page is the ESPHome Noise key: 32 random bytes, base64. `Noise_NNpsk0_25519_ChaChaPoly_SHA256`. No password login.
 - Release builds accept encrypted connections only. Plaintext is for debug builds and the CI interop job.
-- The feature is off by default (`EsphomeSettings.enabled`). Turning it off closes port 6053 and removes the mDNS record.
+- The feature is off by default (`EsphomeSettings.enabled`). Turning it off closes its port and removes the mDNS record.
 - The setting, the device name and MAC, and the key live in the private preferences file `remote_access` (`RemoteSettings`), which `BackupRulesTest` already checks is excluded from backup and device transfer.
 - Commands go through `LauncherActions` and `ActionResult`, the same code the HTTP routes use.
 - How a build is told apart (debug or release): a runtime check of `ApplicationInfo.FLAG_DEBUGGABLE`, not `BuildConfig.DEBUG`. `app/build.gradle.kts` does not turn on `buildFeatures.buildConfig`, so `BuildConfig` does not exist. The runtime check needs no Gradle change, and the server takes `allowPlaintext` as a plain argument, so tests set it directly (the release-configuration interop test passes `false`).
@@ -35,7 +35,7 @@ Notes:
 
 ## What is supported
 
-- One TCP server on port 6053, a few clients at most.
+- One TCP server on port 6053, or the next free port up to 6072 (`PortFallback`), a few clients at most.
 - Encrypted connections (Noise), and plaintext in debug builds.
 - Two entities (table below), pushed to every subscribed client when they change.
 - One user-defined service: `launch_app`.

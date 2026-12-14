@@ -31,7 +31,7 @@ select shows the new list. This takes up to about 5 seconds to notice and happen
 2. Press **ESPHome** in the page header. A box opens.
 3. Press **Turn on**. The box shows **On, running**, the device name, the port and the number of
    connected clients. If it says **On, not running**, the port could not be opened and the app keeps
-   trying. Check that nothing else on the device uses port 6053.
+   trying. Check that nothing else on the device uses ports 6053 to 6072.
 4. Press **Show** to see the encryption key, or **Copy** to copy it without showing it. A shown key
    disappears after 60 seconds, when you press **Hide**, and when you leave the tab.
 
