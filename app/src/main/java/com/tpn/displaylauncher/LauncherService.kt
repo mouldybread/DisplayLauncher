@@ -22,6 +22,7 @@ import com.tpn.displaylauncher.esphome.discovery.EsphomeAdvertiser
 import com.tpn.displaylauncher.esphome.entities.LauncherBackend
 import com.tpn.displaylauncher.esphome.noise.NoiseKey
 import com.tpn.displaylauncher.esphome.server.EsphomeServer
+import com.tpn.displaylauncher.esphome.server.PortFallback
 import com.tpn.displaylauncher.esphome.server.NoiseKeySource
 
 /**
@@ -73,7 +74,7 @@ class LauncherService : Service() {
                 enabled = settings.esphome.enabled,
                 running = handle != null,
                 name = settings.esphomeIdentity.identity().name,
-                port = EsphomeSettings.PORT,
+                port = handle?.port ?: EsphomeSettings.PORT,
                 clients = handle?.clientCount ?: 0,
             )
         }
@@ -203,7 +204,7 @@ class LauncherService : Service() {
         val lines = mutableListOf(
             if (settings.webServerEnabled) "Web server running on port $PORT" else "Web server turned off"
         )
-        if (settings.esphome.enabled) lines.add("ESPHome on port ${EsphomeSettings.PORT}")
+        if (settings.esphome.enabled) lines.add("ESPHome on port ${esphomeHandle?.takeIf { it.isAlive }?.port ?: EsphomeSettings.PORT}")
 
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Display Launcher")
@@ -225,6 +226,14 @@ class LauncherService : Service() {
         startForeground(NOTIFICATION_ID, notification)
     }
 
+    /** Redraws the notification, for example when the ESPHome server ends up on another port. */
+    private fun refreshNotification() {
+        try {
+            promoteToForeground()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not refresh the notification", e)
+        }
+    }
     /** Creates and starts the web server. Throws if the port cannot be bound. */
     private fun startWebServer(): ManagedServer {
         val settings = RemoteSettings.get(applicationContext)
@@ -262,19 +271,26 @@ class LauncherService : Service() {
      * The record is published after the port is open and removed before it is closed (CP7), so a
      * client that finds the device can always connect, and turning the feature off leaves no record.
      */
-    private fun startEsphomeServer(): ManagedServer {
+    private fun startEsphomeServer(): ManagedServer =
+        PortFallback.firstFree(EsphomeSettings.PORT, PortFallback.DEFAULT_TRIES) { port -> startEsphomeServerOn(port) }
+
+    /** Starts the ESPHome server and its mDNS record on one port. Throws a BindException when the port is busy. */
+    private fun startEsphomeServerOn(port: Int): ManagedServer {
         val settings = RemoteSettings.get(applicationContext)
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val identity = settings.esphomeIdentity.identity()
         val server = EsphomeServer.start(
             identity = identity,
-            port = EsphomeSettings.PORT,
+            port = port,
             limits = EsphomeServer.Limits(allowPlaintext = debuggable),
             backend = LauncherBackend(AppLauncher(applicationContext)) { settings.remotePackageOps },
             noiseKey = NoiseKeySource { settings.esphomeKeys.getOrCreate() },
             log = { message -> Log.w(TAG, message) },
         )
         Log.d(TAG, "ESPHome server started on port ${server.port}")
+        if (server.port != EsphomeSettings.PORT) {
+            Log.w(TAG, "Port ${EsphomeSettings.PORT} is in use, so ESPHome listens on port ${server.port}")
+        }
 
         // Discovery never stops the server: a device that cannot publish its record can still be added by address.
         val advertiser = try {
@@ -289,7 +305,10 @@ class LauncherService : Service() {
             Log.e(TAG, "Could not publish the mDNS record", e)
             null
         }
-        return EsphomeHandle(server, advertiser).also { esphomeHandle = it }
+        return EsphomeHandle(server, advertiser).also {
+            esphomeHandle = it
+            refreshNotification()
+        }
     }
 
     private fun readAsset(path: String): String? = try {
@@ -372,6 +391,8 @@ private class EsphomeHandle(
     override val isAlive: Boolean get() = server.isAlive
 
     val clientCount: Int get() = server.clientCount
+
+    val port: Int get() = server.port
 
     fun disconnectClients(): Int = server.disconnectClients()
 

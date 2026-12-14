@@ -433,7 +433,7 @@ curl -X POST http://192.168.1.100:9091/api/upload-apk -H 'X-Access-Code: 123456'
 
 ### GET /api/esphome/status
 
-Shows whether the ESPHome server (the native API that Home Assistant connects to, on port 6053) is on and what it is doing. The control panel's ESPHome box reads this every 5 seconds while it is open. It never contains the encryption key.
+Shows whether the ESPHome server (the native API that Home Assistant connects to, on port 6053, or the next free port) is on and what it is doing. The control panel's ESPHome box reads this every 5 seconds while it is open. It never contains the encryption key.
 
 ```json
 {
