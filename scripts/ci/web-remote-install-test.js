@@ -31,8 +31,15 @@ class Element {
         this.disabled = false;
         this.listeners = {};
         this.hiddenClass = true;
-        this.classList = { toggle: (name, force) => { if (name === 'hidden') this.hiddenClass = force; } };
+        this.classes = new Set();
+        this.classList = {
+            toggle: (name, force) => {
+                if (name === 'hidden') this.hiddenClass = force;
+                if (force) this.classes.add(name); else this.classes.delete(name);
+            },
+        };
     }
+    setAttribute() {}
     appendChild(child) { this.children.push(child); return child; }
     append(...children) { children.forEach((child) => this.children.push(child)); }
     replaceChildren(...children) { this.children = children; }
@@ -40,10 +47,30 @@ class Element {
     click() { (this.listeners.click || []).forEach((fn) => fn()); }
 }
 
+// A stand-in for esphome.js: app.js only calls toggle() and draws what onChange gives it. The real
+// controller is tested by web-esphome-test.js.
+function stubEsphome() {
+    return {
+        createController(deps) {
+            let open = false;
+            const state = () => ({ open, status: null, statusFailed: false, key: null, armed: false, busy: false, message: null });
+            const noop = () => {};
+            return {
+                getState: state,
+                toggle() { open = !open; deps.onChange(state()); },
+                toggleEnabled: noop, showKey: noop, hideKey: noop, copyKey: noop, regenerate: noop,
+                pageHidden: noop, pageVisible: noop, pageHide: noop,
+            };
+        },
+    };
+}
+
+const dark = (p) => p.el('remoteInstallBtn').classes.has('active');
+
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve)); };
 
 function makePage(options) {
-    const settings = Object.assign({ ops: false }, options);
+    const settings = Object.assign({ ops: false, esphome: false }, options);
     const elements = {};
     const documentListeners = {};
     let now = 0;
@@ -110,7 +137,7 @@ function makePage(options) {
     };
     const context = vm.createContext({
         document: doc,
-        window: { location: { replace() {} } },
+        window: { location: { replace() {} }, addEventListener() {}, DlEsphome: settings.esphome ? stubEsphome() : undefined },
         console,
         confirm: (message) => { page.confirms.push(message); return page.confirmAnswer; },
         FormData: class {},
@@ -141,6 +168,7 @@ async function main() {
         const header = INDEX.slice(INDEX.indexOf('class="header-actions"'));
         assert.ok(/id="remoteInstallBtn"[^>]*>[^<]*<\/button>\s*<button[^>]*id="esphomeBtn"/.test(header),
             'the Remote install button must come right before the ESPHome button');
+        assert.ok(/id="remoteInstallBtn"[^>]*>Remote Install<\/button>/.test(header), 'the label must be Remote Install');
     });
 
     await check('index.html: Install APK is below the app list and above the ESPHome box', async () => {
@@ -150,20 +178,20 @@ async function main() {
         assert.ok(at('id="searchBox"') < at('id="appList"'));
     });
 
-    await check('with Remote install off the button says Off and Install APK and Uninstall are hidden', async () => {
+    await check('with Remote install off the button is not dark and Install APK and Uninstall are hidden', async () => {
         const p = makePage();
         await p.load();
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: Off');
+        assert.strictEqual(dark(p), false, 'the button must not be dark while Remote install is off');
         assert.strictEqual(p.el('uploadSection').hiddenClass, true);
         assert.strictEqual(p.items().length, 2);
         assert.strictEqual(p.uninstallButtons(), 0);
         assert.strictEqual(p.server.posts.length, 0);
     });
 
-    await check('with Remote install on at load the button says On and Install APK and Uninstall show', async () => {
+    await check('with Remote install on at load the button is dark and Install APK and Uninstall show', async () => {
         const p = makePage({ ops: true });
         await p.load();
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: On');
+        assert.strictEqual(dark(p), true, 'the button must be dark while Remote install is on');
         assert.strictEqual(p.el('uploadSection').hiddenClass, false);
         assert.strictEqual(p.uninstallButtons(), 2);
     });
@@ -175,7 +203,7 @@ async function main() {
         await p.click('remoteInstallBtn');
         assert.strictEqual(p.confirms.length, 1);
         assert.strictEqual(p.server.posts.length, 0);
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: Off');
+        assert.strictEqual(dark(p), false, 'the button must not be dark while Remote install is off');
         assert.strictEqual(p.el('uploadSection').hiddenClass, true);
     });
 
@@ -184,7 +212,7 @@ async function main() {
         await p.load();
         await p.click('remoteInstallBtn');
         assert.deepStrictEqual(p.server.posts, [{ method: 'POST', payload: { enabled: true } }]);
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: On');
+        assert.strictEqual(dark(p), true, 'the button must be dark while Remote install is on');
         assert.strictEqual(p.el('uploadSection').hiddenClass, false);
         assert.strictEqual(p.uninstallButtons(), 2);
         assert.strictEqual(p.el('message').className, 'message success');
@@ -198,7 +226,7 @@ async function main() {
         await p.click('remoteInstallBtn');
         assert.strictEqual(p.confirms.length, 0, 'turning it off must not ask');
         assert.deepStrictEqual(p.server.posts, [{ method: 'POST', payload: { enabled: false } }]);
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: Off');
+        assert.strictEqual(dark(p), false, 'the button must not be dark while Remote install is off');
         assert.strictEqual(p.el('uploadSection').hiddenClass, true);
         assert.strictEqual(p.uninstallButtons(), 0);
     });
@@ -208,14 +236,14 @@ async function main() {
         await p.load();
         p.server.mode = 'error';
         await p.click('remoteInstallBtn');
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: Off');
+        assert.strictEqual(dark(p), false, 'the button must not be dark while Remote install is off');
         assert.strictEqual(p.el('uploadSection').hiddenClass, true);
         assert.strictEqual(p.el('message').className, 'message error');
         assert.strictEqual(p.text('message'), 'Boom');
         assert.strictEqual(p.el('remoteInstallBtn').disabled, false);
         p.server.mode = 'down';
         await p.click('remoteInstallBtn');
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: Off');
+        assert.strictEqual(dark(p), false, 'the button must not be dark while Remote install is off');
         assert.strictEqual(p.text('message'), 'Could not reach the device.');
         assert.strictEqual(p.el('remoteInstallBtn').disabled, false);
     });
@@ -236,12 +264,12 @@ async function main() {
         await p.load();
         p.server.ops = true;
         await p.advance(POLL_MS);
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: On');
+        assert.strictEqual(dark(p), true, 'the button must be dark while Remote install is on');
         assert.strictEqual(p.el('uploadSection').hiddenClass, false);
         assert.strictEqual(p.uninstallButtons(), 2);
         p.server.ops = false;
         await p.advance(POLL_MS);
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: Off');
+        assert.strictEqual(dark(p), false, 'the button must not be dark while Remote install is off');
         assert.strictEqual(p.el('uploadSection').hiddenClass, true);
         assert.strictEqual(p.uninstallButtons(), 0);
     });
@@ -251,9 +279,42 @@ async function main() {
         await p.load();
         p.server.settingsMode = 'error';
         await p.advance(POLL_MS * 2);
-        assert.strictEqual(p.text('remoteInstallBtn'), 'Remote install: On');
+        assert.strictEqual(dark(p), true, 'the button must be dark while Remote install is on');
         assert.strictEqual(p.el('uploadSection').hiddenClass, false);
         assert.strictEqual(p.uninstallButtons(), 2);
+    });
+
+    await check('the label is fixed in the page: app.js never rewrites it, whatever the setting is', async () => {
+        const p = makePage();
+        await p.load();
+        p.confirmAnswer = true;
+        await p.click('remoteInstallBtn');
+        await p.click('remoteInstallBtn');
+        assert.strictEqual(p.text('remoteInstallBtn'), '');
+    });
+
+    await check('the ESPHome button is darker exactly while its box is open', async () => {
+        const p = makePage({ esphome: true });
+        await p.load();
+        assert.strictEqual(p.el('esphomeBtn').classes.has('active'), false);
+        assert.strictEqual(p.el('esphomeBox').hiddenClass, true);
+        await p.click('esphomeBtn');
+        assert.strictEqual(p.el('esphomeBtn').classes.has('active'), true);
+        assert.strictEqual(p.el('esphomeBox').hiddenClass, false);
+        await p.click('esphomeBtn');
+        assert.strictEqual(p.el('esphomeBtn').classes.has('active'), false);
+        assert.strictEqual(p.el('esphomeBox').hiddenClass, true);
+    });
+
+    await check('the two buttons are darkened independently', async () => {
+        const p = makePage({ esphome: true, ops: true });
+        await p.load();
+        await p.click('esphomeBtn');
+        assert.strictEqual(dark(p), true);
+        assert.strictEqual(p.el('esphomeBtn').classes.has('active'), true);
+        await p.click('remoteInstallBtn');
+        assert.strictEqual(dark(p), false);
+        assert.strictEqual(p.el('esphomeBtn').classes.has('active'), true);
     });
 
     if (failures > 0) {
