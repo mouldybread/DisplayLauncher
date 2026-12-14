@@ -1,16 +1,20 @@
 'use strict';
 (function () {
-    // How often the open page re-reads the app list, so installs and removals show up without a reload.
+    // How often the open page re-reads the app list and the Remote install setting, so installs,
+    // removals and a change made on the device show up without a reload.
     const APP_POLL_MS = 5000;
 
     let allApps = [];
     let lastAppsJson = '';
     let packageOps = false;
+    let remoteBusy = false;
     let healthCheckInterval;
     let appPollInterval;
     let messageTimer;
 
     const appList = document.getElementById('appList');
+    const remoteBtn = document.getElementById('remoteInstallBtn');
+    const uploadSection = document.getElementById('uploadSection');
 
     function showMessage(type, text) {
         const msg = document.getElementById('message');
@@ -38,15 +42,29 @@
         return response.json();
     }
 
-    async function loadSettings() {
+    // The Remote install button says what the setting is, and the Install APK section is there only
+    // while it is on.
+    function drawRemoteInstall() {
+        remoteBtn.textContent = 'Remote install: ' + (packageOps ? 'On' : 'Off');
+        remoteBtn.disabled = remoteBusy;
+        uploadSection.classList.toggle('hidden', !packageOps);
+    }
+
+    // The setting, or null when it could not be read (so a failed read changes nothing).
+    async function readPackageOps() {
         try {
             const response = await dlFetch('/api/settings');
+            if (!response.ok) return null;
             const settings = await response.json();
-            packageOps = settings.remotePackageOps === true;
+            return settings.remotePackageOps === true;
         } catch (error) {
-            packageOps = false;
+            return null;
         }
-        document.getElementById('uploadSection').classList.toggle('hidden', !packageOps);
+    }
+
+    async function loadSettings() {
+        packageOps = (await readPackageOps()) === true;
+        drawRemoteInstall();
     }
 
     async function loadApps() {
@@ -65,19 +83,30 @@
         }
     }
 
-    // Re-reads the list and redraws it only when it changed. A failed read leaves the list as it is.
+    // Re-reads the setting and the list, and redraws only when one of them changed. A failed read
+    // leaves things as they are.
     async function refreshApps() {
+        let redraw = false;
+        const ops = await readPackageOps();
+        if (ops !== null && ops !== packageOps) {
+            packageOps = ops;
+            drawRemoteInstall();
+            redraw = true;
+        }
         try {
             const response = await dlFetch('/api/apps');
-            if (!response.ok) return;
-            const text = await response.text();
-            if (text === lastAppsJson) return;
-            allApps = JSON.parse(text);
-            lastAppsJson = text;
-            renderApps(filterApps());
+            if (response.ok) {
+                const text = await response.text();
+                if (text !== lastAppsJson) {
+                    allApps = JSON.parse(text);
+                    lastAppsJson = text;
+                    redraw = true;
+                }
+            }
         } catch (error) {
             // Keep showing the last list.
         }
+        if (redraw) renderApps(filterApps());
     }
 
     function startAppPolling() {
@@ -160,6 +189,34 @@
             if (result.success) setTimeout(refreshApps, 2000);
         } catch (error) {
             showMessage('error', 'Failed to uninstall app. Server may be down.');
+        }
+    }
+
+    // Turns Remote install on or off on the device. Turning it on asks first: it lets anyone with
+    // the access code upload and uninstall apps (a dialog on the device still has to be confirmed).
+    async function toggleRemoteInstall() {
+        if (remoteBusy) return;
+        const turnOn = !packageOps;
+        if (turnOn && !confirm('Turn on Remote install? Anyone with the access code will be able to upload APKs ' +
+            'and uninstall apps on this device. A dialog on the device still has to be confirmed there.')) {
+            return;
+        }
+        remoteBusy = true;
+        drawRemoteInstall();
+        try {
+            const result = await postJson('/api/remote-install', { enabled: turnOn });
+            if (result.success === true && typeof result.remotePackageOps === 'boolean') {
+                packageOps = result.remotePackageOps;
+                showMessage('success', result.message);
+                renderApps(filterApps());
+            } else {
+                showMessage('error', result.message || 'Could not change Remote install.');
+            }
+        } catch (error) {
+            showMessage('error', 'Could not reach the device.');
+        } finally {
+            remoteBusy = false;
+            drawRemoteInstall();
         }
     }
 
@@ -307,6 +364,7 @@
 
     document.getElementById('searchBox').addEventListener('input', function () { renderApps(filterApps()); });
     document.getElementById('uploadBtn').addEventListener('click', uploadApk);
+    remoteBtn.addEventListener('click', toggleRemoteInstall);
     document.getElementById('logoutBtn').addEventListener('click', async function () {
         try {
             await dlFetch('/api/logout', { method: 'POST' });

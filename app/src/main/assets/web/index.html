@@ -17,6 +17,7 @@
                     <p class="subtitle">Control Panel - Launch apps remotely via API</p>
                 </div>
                 <div class="header-actions">
+                    <button type="button" id="remoteInstallBtn" class="theme-toggle">Remote install</button>
                     <button type="button" id="esphomeBtn" class="theme-toggle" aria-expanded="false" aria-controls="esphomeBox">ESPHome</button>
                     <button type="button" id="themeToggle" class="theme-toggle">🌓 Auto</button>
                     <button type="button" id="logoutBtn" class="logout-btn">Log out</button>
@@ -26,14 +27,14 @@
         <div class="content">
             <div id="message" class="message"></div>
 
+            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
+            <div id="appList" class="loading">Loading apps...</div>
+
             <div id="uploadSection" class="upload-section hidden">
                 <h2>📦 Install APK</h2>
                 <input type="file" id="apkFile" accept=".apk" class="file-input">
                 <button type="button" id="uploadBtn" class="launch-btn">Upload &amp; Install</button>
             </div>
-
-            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
-            <div id="appList" class="loading">Loading apps...</div>
 
             <section id="esphomeBox" class="esphome-box hidden" aria-label="ESPHome">
                 <h2>ESPHome</h2>
