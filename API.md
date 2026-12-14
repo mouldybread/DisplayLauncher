@@ -26,7 +26,7 @@ There are two ways to send it:
 Wrong codes are rate limited by source address. Five wrong codes lock that address out for 60 seconds; each further lockout doubles, up to one hour. A correct code clears the record. Twenty wrong codes from any addresses within ten minutes lock everyone out until the oldest falls out of the window. While locked out, even the right code gets `429` with a `Retry-After` header in seconds.
 
 > [!WARNING]
-> The server uses plain HTTP. The code and session cookies cross the network unencrypted, so use it only on a network you trust and never expose port 9091 to the internet.
+> The server uses plain HTTP. The code and session cookies cross the network unencrypted, so use it only on a network you trust and never expose port 9091, or the ESPHome port 6053, to the internet.
 
 ## Request Rules
 
@@ -428,6 +428,112 @@ curl -X POST http://192.168.1.100:9091/api/upload-apk -H 'X-Access-Code: 123456'
   "message": "No file uploaded"
 }
 ```
+
+---
+
+### GET /api/esphome/status
+
+Shows whether the ESPHome server (the native API that Home Assistant connects to, on port 6053) is on and what it is doing. The control panel's ESPHome box reads this every 5 seconds while it is open. It never contains the encryption key.
+
+```json
+{
+  "enabled": true,
+  "running": true,
+  "name": "display-launcher-1a2b",
+  "port": 6053,
+  "clients": 1
+}
+```
+
+`enabled` is the on-device setting. `running` is whether the server is listening now, so `enabled: true` with `running: false` means the port could not be opened and the app is retrying. `clients` is the number of connected ESPHome clients.
+
+**Status Codes:**
+- `200 OK` - Success
+- `401`, `405`, `429` - see [Status Codes](#status-codes)
+- `503` - ESPHome control is not available
+
+---
+
+### POST /api/esphome/settings
+
+Turns the ESPHome server on or off. The setting is saved first, then the server is started or stopped to match, so the answer says what is running now.
+
+```http
+POST /api/esphome/settings HTTP/1.1
+Host: [device-ip]:9091
+X-Access-Code: 123456
+Content-Type: application/json
+
+{
+  "enabled": true
+}
+```
+
+`enabled` must be the JSON value `true` or `false`. A missing field, a string, a number or `null` is refused with `400` and changes nothing.
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "message": "ESPHome turned on",
+  "enabled": true,
+  "running": true,
+  "name": "display-launcher-1a2b",
+  "port": 6053,
+  "clients": 0
+}
+```
+
+**Status Codes:**
+- `200 OK` - The setting was saved
+- `400` - Invalid JSON, or `enabled` is not `true` or `false`
+- `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
+- `503` - ESPHome control is not available
+
+---
+
+### GET /api/esphome/key
+
+Returns the encryption key that Home Assistant asks for when it adds the device. The key is made on first use. It works whether or not ESPHome is turned on. The response is sent with `Cache-Control: no-store`.
+
+```json
+{
+  "key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
+}
+```
+
+> [!WARNING]
+> The key opens the ESPHome API. It is the only route that returns it besides `POST /api/esphome/regenerate-key`, and it crosses the network unencrypted like every other response. Do not log it or keep it in scripts.
+
+**Status Codes:**
+- `200 OK` - Success
+- `401`, `405`, `429` - see [Status Codes](#status-codes)
+- `503` - ESPHome control is not available
+
+---
+
+### POST /api/esphome/regenerate-key
+
+Replaces the key and closes every connected ESPHome client. The new key is saved before any client is closed, so a client that reconnects at once is held to the new key. Home Assistant needs the new key before it can connect again. The body is ignored.
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "message": "New key saved",
+  "key": "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWZnaGk=",
+  "disconnected": 1
+}
+```
+
+`disconnected` is the number of clients that were closed.
+
+**Status Codes:**
+- `200 OK` - The new key was saved
+- `401`, `403`, `405`, `429` - see [Status Codes](#status-codes)
+- `503` - ESPHome control is not available
 
 ---
 

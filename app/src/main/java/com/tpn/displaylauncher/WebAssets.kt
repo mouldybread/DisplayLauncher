@@ -26,6 +26,7 @@ object WebAssets {
     val PROTECTED: Map<String, Asset> = mapOf(
         "/" to INDEX_PAGE,
         "/app.js" to Asset("web/app.js", MIME_JS),
+        "/esphome.js" to Asset("web/esphome.js", MIME_JS),
     )
 
     val all: List<Asset> get() = listOf(LOGIN_PAGE) + PUBLIC.values + PROTECTED.values

@@ -68,6 +68,11 @@ jobs:
       - name: Test web page theme
         run: node scripts/ci/web-theme-test.js
 
+      # The ESPHome box on the control panel (CP8 of #38): esphome.js and app.js against a fake page,
+      # clock and server. Same Node, no packages.
+      - name: Test web page ESPHome box
+        run: node scripts/ci/web-esphome-test.js
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

@@ -20,6 +20,7 @@ import com.tpn.displaylauncher.esphome.EsphomeSettings
 import com.tpn.displaylauncher.esphome.discovery.AndroidDiscovery
 import com.tpn.displaylauncher.esphome.discovery.EsphomeAdvertiser
 import com.tpn.displaylauncher.esphome.entities.LauncherBackend
+import com.tpn.displaylauncher.esphome.noise.NoiseKey
 import com.tpn.displaylauncher.esphome.server.EsphomeServer
 import com.tpn.displaylauncher.esphome.server.NoiseKeySource
 
@@ -32,6 +33,10 @@ class LauncherService : Service() {
 
     private lateinit var supervisor: ServerSupervisor
     private lateinit var esphomeSupervisor: ServerSupervisor
+
+    // The running ESPHome server and its mDNS record, for the ESPHome routes of the web server.
+    @Volatile
+    private var esphomeHandle: EsphomeHandle? = null
 
     // One handler for the periodic check and the supervisors' retries, so onDestroy can clear all.
     private val handler = Handler(Looper.getMainLooper())
@@ -47,6 +52,47 @@ class LauncherService : Service() {
 
             // Check again in 60 seconds
             handler.postDelayed(this, MONITOR_INTERVAL_MS)
+        }
+    }
+
+    /**
+     * What the ESPHome routes of the web server ask for (CP8 of #38). The setting is saved first and
+     * the supervisor then makes the server match it, so the answer says what is running now. The
+     * key is read and replaced through the same store the ESPHome server asks at every handshake;
+     * a replaced key is saved before any client is closed. Nothing here logs a key.
+     */
+    private val esphomeControl = object : EsphomeControl {
+        private fun settings() = RemoteSettings.get(applicationContext)
+
+        private fun live(): EsphomeHandle? = esphomeHandle?.takeIf { it.isAlive }
+
+        override fun status(): EsphomeStatus {
+            val settings = settings()
+            val handle = live()
+            return EsphomeStatus(
+                enabled = settings.esphome.enabled,
+                running = handle != null,
+                name = settings.esphomeIdentity.identity().name,
+                port = EsphomeSettings.PORT,
+                clients = handle?.clientCount ?: 0,
+            )
+        }
+
+        override fun setEnabled(enabled: Boolean): EsphomeStatus {
+            settings().esphome.enabled = enabled
+            esphomeSupervisor.reconcile()
+            return status()
+        }
+
+        override fun key(): String = settings().esphomeKeys.getOrCreateText()
+
+        override fun regenerateKey(): KeyChange {
+            val key = settings().esphomeKeys.regenerate()
+            val text = NoiseKey.encode(key)
+            key.fill(0)
+            // The new key is saved, so a client that comes back at once meets only the new key.
+            val disconnected = live()?.disconnectClients() ?: 0
+            return KeyChange(text, disconnected)
         }
     }
 
@@ -191,6 +237,7 @@ class LauncherService : Service() {
             packageOpsEnabled = { settings.remotePackageOps },
             assets = { path -> readAsset(path) },
             tempDir = java.io.File(cacheDir, "http-tmp"),
+            esphome = esphomeControl,
         )
         try {
             server.start()
@@ -242,7 +289,7 @@ class LauncherService : Service() {
             Log.e(TAG, "Could not publish the mDNS record", e)
             null
         }
-        return EsphomeHandle(server, advertiser)
+        return EsphomeHandle(server, advertiser).also { esphomeHandle = it }
     }
 
     private fun readAsset(path: String): String? = try {
@@ -316,12 +363,17 @@ private class WebServerHandle(private val server: LauncherWebServer) : ManagedSe
 /**
  * The ESPHome server and its mDNS record as one thing to supervise. The record goes first when it
  * stops, so nothing points at a closed port, and a failure to remove it never keeps the server open.
+ * It also gives the ESPHome routes the number of connected clients and a way to close them all.
  */
 private class EsphomeHandle(
     private val server: EsphomeServer,
     private val advertiser: EsphomeAdvertiser?
 ) : ManagedServer {
     override val isAlive: Boolean get() = server.isAlive
+
+    val clientCount: Int get() = server.clientCount
+
+    fun disconnectClients(): Int = server.disconnectClients()
 
     override fun stop() {
         try {
