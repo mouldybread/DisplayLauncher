@@ -103,7 +103,7 @@ class LauncherService : Service() {
         const val PORT = 9091
         private const val MONITOR_INTERVAL_MS = 60_000L
 
-        /** Sent by the settings overlay after the web server or remote install setting changes. */
+        /** Sent by the settings overlay after the web server or ESPHome setting changes. */
         const val ACTION_APPLY_SETTINGS = "com.tpn.displaylauncher.APPLY_SETTINGS"
     }
 

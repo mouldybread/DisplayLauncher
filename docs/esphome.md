@@ -35,6 +35,10 @@ select shows the new list. This takes up to about 5 seconds to notice and happen
 4. Press **Show** to see the encryption key, or **Copy** to copy it without showing it. A shown key
    disappears after 60 seconds, when you press **Hide**, and when you leave the tab.
 
+You can also switch ESPHome on or off with the **ESPHome: On/Off** button in the settings overlay on the
+device (press D-pad down three times on the home screen). That works without the web interface, but the
+key can only be read in the control panel.
+
 The key is 32 random bytes as base64 text (44 characters). It is made the first time it is needed and
 kept on the device.
 
@@ -60,7 +64,7 @@ key stops working for every client at once.
 
 ## Turn it off
 
-Press **Turn off** in the box. The app closes port 6053 and stops publishing its mDNS record, and Home
+Press **Turn off** in the box, or switch the **ESPHome: On** button in the settings overlay on the device to Off. The app closes port 6053 and stops publishing its mDNS record, and Home
 Assistant shows the device as unavailable. The key stays on the device.
 
 ## Security

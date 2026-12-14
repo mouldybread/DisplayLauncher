@@ -259,6 +259,7 @@
         function draw(current) {
             const status = current.status;
             box.classList.toggle('hidden', !current.open);
+            button.classList.toggle('active', current.open);
             button.setAttribute('aria-expanded', current.open ? 'true' : 'false');
             if (status) {
                 state.textContent = status.enabled ? (status.running ? 'On, running' : 'On, not running') : 'Off';

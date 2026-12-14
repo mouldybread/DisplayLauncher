@@ -27,6 +27,7 @@
     --indicator: #28a745;
     --header-btn-bg: rgba(255, 255, 255, 0.2);
     --header-btn-border: rgba(255, 255, 255, 0.6);
+    --header-btn-active-bg: rgba(0, 0, 0, 0.3);
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] {
@@ -58,6 +59,7 @@
     --indicator: #4caf50;
     --header-btn-bg: rgba(255, 255, 255, 0.12);
     --header-btn-border: rgba(255, 255, 255, 0.45);
+    --header-btn-active-bg: rgba(0, 0, 0, 0.45);
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]):not([data-theme="dark"]) {
@@ -88,6 +90,7 @@
         --indicator: #4caf50;
         --header-btn-bg: rgba(255, 255, 255, 0.12);
         --header-btn-border: rgba(255, 255, 255, 0.45);
+        --header-btn-active-bg: rgba(0, 0, 0, 0.45);
     }
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -307,3 +310,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     height: 1px;
     opacity: 0;
 }
+/* Install APK sits below the app list and above the ESPHome box (CP10 of issue 38). */
+.upload-section { margin-top: 20px; margin-bottom: 0; }
+/* The ESPHome button is darker while its box is open. */
+.theme-toggle.active { background: var(--header-btn-active-bg); }
