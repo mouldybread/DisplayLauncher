@@ -32,7 +32,6 @@ class LauncherWebServer(
     private val allowedHosts: () -> Collection<String> = ::localHostnames,
     private val esphome: EsphomeControl? = null,
     private val changePackageOps: ((Boolean) -> Unit)? = null,
-    private val changePackageOps: ((Boolean) -> Unit)? = null,
 ) : NanoHTTPD(port) {
 
     private val gson = Gson()
@@ -43,7 +42,6 @@ class LauncherWebServer(
         WebAssets.PROTECTED.map { (path, page) -> Route(path, post = false) { asset(page) } } + listOf(
             Route("/api/apps", post = false) { getApps() },
             Route("/api/settings", post = false) { settings() },
-            Route("/api/remote-install", post = true) { remoteInstall(it.session, it.length) },
             Route("/api/remote-install", post = true) { remoteInstall(it.session, it.length) },
             Route("/api/launch", post = true) { launchApp(it.session, it.length) },
             Route("/api/launch-intent", post = true) { launchAppWithIntent(it.session, it.length) },
@@ -183,29 +181,6 @@ class LauncherWebServer(
     private fun settings(): Response {
         val json = gson.toJson(mapOf("remotePackageOps" to packageOpsEnabled()))
         return newFixedLengthResponse(Response.Status.OK, MIME_JSON, json)
-    }
-
-    /**
-     * Turns Remote install (APK upload and uninstall) on or off from the web page. It needs the access
-     * code and passes the same-origin check like every other POST. It is not behind
-     * [Route.needsPackageOps], because it has to work while the setting is off. The device decides
-     * what changing the setting does ([changePackageOps]); this route only asks.
-     */
-    private fun remoteInstall(session: IHTTPSession, length: Long?): Response {
-        val change = changePackageOps
-            ?: return failure(Response.Status.SERVICE_UNAVAILABLE, "Remote install control is not available.")
-        val request = when (val parsed = ApiRequests.remoteInstall(readBodyOrNull(session, length))) {
-            is ParseResult.Ok -> parsed.value
-            is ParseResult.Invalid -> return failure(Response.Status.BAD_REQUEST, parsed.message)
-        }
-        change(request.enabled)
-        Log.i(TAG, "Remote install turned ${if (request.enabled) "on" else "off"} from the web page")
-        val body = mapOf<String, Any>(
-            "success" to true,
-            "message" to if (request.enabled) "Remote install turned on" else "Remote install turned off",
-            "remotePackageOps" to packageOpsEnabled(),
-        )
-        return newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(body))
     }
 
     /**

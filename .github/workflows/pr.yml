@@ -82,6 +82,7 @@ jobs:
       # against a fake page, clock and server. Same Node, no packages.
       - name: Test web page Remote install
         run: node scripts/ci/web-remote-install-test.js
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

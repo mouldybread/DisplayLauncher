@@ -467,7 +467,8 @@ Content-Type: application/json
 - `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
 - `503` - Remote install control is not available
 
-***
+---
+
 ### GET /api/esphome/status
 
 Shows whether the ESPHome server (the native API that Home Assistant connects to, on port 6053) is on and what it is doing. The control panel's ESPHome box reads this every 5 seconds while it is open. It never contains the encryption key.

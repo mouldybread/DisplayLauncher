@@ -42,10 +42,11 @@
         return response.json();
     }
 
-    // The Remote install button says what the setting is, and the Install APK section is there only
+    // The Remote install button is darker while the setting is on, and the Install APK section is there only
     // while it is on.
     function drawRemoteInstall() {
-        remoteBtn.textContent = 'Remote install: ' + (packageOps ? 'On' : 'Off');
+        remoteBtn.classList.toggle('active', packageOps);
+        if (remoteBtn.setAttribute) remoteBtn.setAttribute('aria-pressed', packageOps ? 'true' : 'false');
         remoteBtn.disabled = remoteBusy;
         uploadSection.classList.toggle('hidden', !packageOps);
     }
@@ -316,6 +317,7 @@
         function draw(current) {
             const status = current.status;
             box.classList.toggle('hidden', !current.open);
+            button.classList.toggle('active', current.open);
             button.setAttribute('aria-expanded', current.open ? 'true' : 'false');
             if (status) {
                 state.textContent = status.enabled ? (status.running ? 'On, running' : 'On, not running') : 'Off';
