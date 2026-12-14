@@ -4,18 +4,17 @@ name: PR checks
 # skipped, so the "PR gate" check fails on drafts by design and passes only when a ready PR's
 # mandatory jobs all succeed. No secrets are used; signing stays in build-release.yml.
 #
-# PRs into feature/esphome-integration (#38) get the same checks, except the emulator job
-# (smoke), which runs only on PRs into master and on pushes to master. Pushes to the integration
-# branch run the other jobs, so that its commits get a dependency snapshot: dependency review
-# needs one for the PR base, or it reports every existing dependency as new. Remove the
-# integration branch from the pull_request and push branches lists when that branch is merged.
+# While #38 was developed, PRs into feature/esphome-integration got the same checks, except the
+# emulator job (smoke), and pushes to that branch ran the other jobs so that its commits had a
+# dependency snapshot. Only master triggers this workflow now: the integration branch is merged into
+# master through its last PR, and dependency review reads the snapshot of master.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [master, feature/esphome-integration]
+    branches: [master]
   push:
-    branches: [master, feature/esphome-integration]
+    branches: [master]
 
 concurrency:
   group: pr-${{ github.workflow }}-${{ github.ref }}
