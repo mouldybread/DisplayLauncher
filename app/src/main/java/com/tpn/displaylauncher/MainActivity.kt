@@ -18,6 +18,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -502,29 +504,36 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    Row(
+                    // The buttons are centered when they fit. When they do not, the row is as wide as its
+                    // content and scrolls, so the width of this box is the minimum width of the row.
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(bottom = 12.dp)
                     ) {
-                        OverlayButton(BTN_SET_DEFAULT, selectedIndex, "Set Default") { activate(BTN_SET_DEFAULT) }
-                        OverlayButton(BTN_ANDROID_SETTINGS, selectedIndex, "Android Settings") { activate(BTN_ANDROID_SETTINGS) }
-                        OverlayButton(BTN_NEW_CODE, selectedIndex, if (confirmNewCode) "Press again: new code" else "New code") {
-                            activate(BTN_NEW_CODE)
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .widthIn(min = maxWidth),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OverlayButton(BTN_SET_DEFAULT, selectedIndex, "Set Default") { activate(BTN_SET_DEFAULT) }
+                            OverlayButton(BTN_ANDROID_SETTINGS, selectedIndex, "Android Settings") { activate(BTN_ANDROID_SETTINGS) }
+                            OverlayButton(BTN_NEW_CODE, selectedIndex, if (confirmNewCode) "Press again: new code" else "New code") {
+                                activate(BTN_NEW_CODE)
+                            }
+                            OverlayButton(BTN_WEB_SERVER, selectedIndex, if (webServerOn) "Web server: On" else "Web server: Off") {
+                                activate(BTN_WEB_SERVER)
+                            }
+                            OverlayButton(BTN_REMOTE_INSTALL, selectedIndex, if (remoteInstallOn) "Remote install: On" else "Remote install: Off") {
+                                activate(BTN_REMOTE_INSTALL)
+                            }
+                            OverlayButton(BTN_ESPHOME, selectedIndex, if (esphomeOn) "ESPHome: On" else "ESPHome: Off") {
+                                activate(BTN_ESPHOME)
+                            }
+                            OverlayButton(BTN_HIDE, selectedIndex, "Hide UI") { activate(BTN_HIDE) }
                         }
-                        OverlayButton(BTN_WEB_SERVER, selectedIndex, if (webServerOn) "Web server: On" else "Web server: Off") {
-                            activate(BTN_WEB_SERVER)
-                        }
-                        OverlayButton(BTN_REMOTE_INSTALL, selectedIndex, if (remoteInstallOn) "Remote install: On" else "Remote install: Off") {
-                            activate(BTN_REMOTE_INSTALL)
-                        }
-                        OverlayButton(BTN_ESPHOME, selectedIndex, if (esphomeOn) "ESPHome: On" else "ESPHome: Off") {
-                            activate(BTN_ESPHOME)
-                        }
-                        OverlayButton(BTN_HIDE, selectedIndex, "Hide UI") { activate(BTN_HIDE) }
                     }
 
                     HorizontalDivider(
