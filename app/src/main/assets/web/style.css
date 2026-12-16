@@ -314,3 +314,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 .upload-section { margin-top: 20px; margin-bottom: 0; }
 /* The ESPHome button is darker while its box is open. */
 .theme-toggle.active { background: var(--header-btn-active-bg); }
+/* The app icon sits at the left of its row. It comes last in the markup, so order moves it first. */
+.app-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.app-icon { order: -1; width: 44px; height: 44px; margin-right: 14px; border-radius: 10px; flex-shrink: 0; object-fit: contain; }
+.app-icon.placeholder { background: var(--border); }

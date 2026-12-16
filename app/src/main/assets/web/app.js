@@ -111,6 +111,24 @@
         return button;
     }
 
+    // The app's icon, drawn at the left of its row (the style sheet moves it there). An app with no
+    // icon, or an icon that fails to load, gets a plain square so the rows stay lined up.
+    function makeIcon(app) {
+        const icon = document.createElement('img');
+        icon.className = 'app-icon';
+        icon.alt = '';
+        icon.width = 44;
+        icon.height = 44;
+        icon.loading = 'lazy';
+        icon.src = '/api/icon?package=' + encodeURIComponent(app.packageName);
+        icon.addEventListener('error', function () {
+            const blank = document.createElement('div');
+            blank.className = 'app-icon placeholder';
+            icon.replaceWith(blank);
+        });
+        return icon;
+    }
+
     function renderApps(apps) {
         if (apps.length === 0) {
             setListText('No apps found', 'empty');
@@ -137,7 +155,8 @@
                 actions.appendChild(makeButton('uninstall-btn', 'Uninstall', function () { uninstallApp(app); }));
             }
 
-            item.append(info, actions);
+            // The info block stays first in the markup; the icon is placed before it by the style sheet.
+            item.append(info, actions, makeIcon(app));
             appList.appendChild(item);
         });
     }

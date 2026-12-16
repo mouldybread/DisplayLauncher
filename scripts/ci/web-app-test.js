@@ -110,6 +110,13 @@ async function main() {
     await flush();
     assert.deepStrictEqual(listed(), ['com.example.alpha', 'com.example.beta'], 'the first load shows the apps');
 
+    // Each row carries the app's icon, read from the device. The style sheet puts it at the left.
+    const icons = elements.appList.children.map((item) => item.children.find((child) => /\bapp-icon\b/.test(child.className)));
+    assert.ok(icons.every(Boolean), 'every app row has an icon');
+    assert.deepStrictEqual(icons.map((icon) => icon.src),
+        ['/api/icon?package=com.example.alpha', '/api/icon?package=com.example.beta'], 'each icon is read by package name');
+    assert.ok(icons.every((icon) => icon.alt === ''), 'the icons are decoration, so they have no text');
+
     server.apps = [ALPHA, BETA, GAMMA];
     await advance(POLL_MS);
     assert.deepStrictEqual(listed(), ['com.example.alpha', 'com.example.beta', 'com.example.gamma'],
