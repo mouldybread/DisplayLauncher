@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +81,9 @@ private object OverlayPalette {
     val Message = Color(0xFFF2B8B5)
     val MessageFill = Color(0xFF2B1F1F)
 
+    // The Uninstall button once it has been pressed a first time. Text on it is about 6.5:1.
+    val DangerFill = Color(0xFF8C1D18)
+
     val Scheme = darkColorScheme(
         primary = Accent,
         onPrimary = Background,
@@ -105,6 +109,9 @@ class MainActivity : ComponentActivity() {
 
         // How long the failed-launch message stays up.
         const val MESSAGE_MS = 4000L
+
+        // How long an Uninstall button that was pressed once waits for the second press.
+        const val UNINSTALL_ARM_MS = 3000L
 
         // A package change often arrives as several broadcasts; wait for them to settle.
         const val REFRESH_DEBOUNCE_MS = 200L
@@ -227,6 +234,12 @@ class MainActivity : ComponentActivity() {
         var confirmNewCode by remember { mutableStateOf(false) }
         var launchMessage by remember { mutableStateOf<String?>(null) }
 
+        // The selected app row can have its Uninstall button selected. D-pad right gets there, and left
+        // goes back to the row. Up and down always move between rows, so they never stop on the button.
+        var uninstallFocused by remember { mutableStateOf(false) }
+        // The package whose Uninstall button was pressed once. A second press starts the uninstall.
+        var armedUninstall by remember { mutableStateOf<String?>(null) }
+
         // Runs a button's action; used by touch and by the D-pad.
         fun activate(button: Int) {
             if (button != BTN_NEW_CODE) confirmNewCode = false
@@ -271,6 +284,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // The first press of an app's Uninstall button arms it, and a second press starts the uninstall.
+        // Android still asks for its own confirmation on screen, which someone has to accept there.
+        fun uninstallAppAt(appIndex: Int) {
+            val app = allApps.value.getOrNull(appIndex) ?: return
+            if (armedUninstall != app.packageName) {
+                armedUninstall = app.packageName
+                return
+            }
+            armedUninstall = null
+            if (appLauncher.uninstallApp(app.packageName) != ActionResult.ConfirmationRequested) {
+                launchMessage = "Couldn't uninstall ${app.name}"
+            }
+        }
+
         // Publishes a freshly read list and keeps the selection on the same app. If that app is
         // gone, the index is clamped to the new list. Runs on the main thread.
         fun publishApps(fresh: List<AppInfo>) {
@@ -281,6 +308,11 @@ class MainActivity : ComponentActivity() {
                 val moved = selectedPackage
                     ?.let { pkg -> fresh.indexOfFirst { it.packageName == pkg } }
                     ?.takeIf { it >= 0 }
+                if (moved == null) {
+                    // The selected app is gone, for example after an uninstall.
+                    uninstallFocused = false
+                    armedUninstall = null
+                }
                 selectedIndex = when {
                     moved != null -> BUTTON_COUNT + moved
                     fresh.isEmpty() -> BUTTON_COUNT - 1
@@ -307,7 +339,11 @@ class MainActivity : ComponentActivity() {
                 prefs.edit { putBoolean("has_seen_ui", true) }
                 hasSeenUI = true
             }
-            if (!showUI) confirmNewCode = false
+            if (!showUI) {
+                confirmNewCode = false
+                uninstallFocused = false
+                armedUninstall = null
+            }
             launchMessage = null
             if (showUI) {
                 accessCode = settings.access.getOrCreateCode()
@@ -324,6 +360,14 @@ class MainActivity : ComponentActivity() {
             if (launchMessage != null) {
                 delay(MESSAGE_MS)
                 launchMessage = null
+            }
+        }
+
+        // An Uninstall button that is not pressed a second time goes back to normal.
+        LaunchedEffect(armedUninstall) {
+            if (armedUninstall != null) {
+                delay(UNINSTALL_ARM_MS)
+                armedUninstall = null
             }
         }
 
@@ -354,6 +398,8 @@ class MainActivity : ComponentActivity() {
                                     true
                                 } else {
                                     confirmNewCode = false
+                                    uninstallFocused = false
+                                    armedUninstall = null
                                     if (selectedIndex < BUTTON_COUNT) {
                                         selectedIndex = BUTTON_COUNT
                                         coroutineScope.launch {
@@ -371,6 +417,8 @@ class MainActivity : ComponentActivity() {
                             KeyEvent.KEYCODE_DPAD_UP -> {
                                 if (showUI) {
                                     confirmNewCode = false
+                                    uninstallFocused = false
+                                    armedUninstall = null
                                     if (selectedIndex == BUTTON_COUNT) {
                                         selectedIndex = 0
                                     } else if (selectedIndex > BUTTON_COUNT) {
@@ -383,7 +431,12 @@ class MainActivity : ComponentActivity() {
                                 } else false
                             }
                             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                if (showUI && selectedIndex in 1 until BUTTON_COUNT) {
+                                if (showUI && uninstallFocused) {
+                                    // Back from the Uninstall button to its app row.
+                                    uninstallFocused = false
+                                    armedUninstall = null
+                                    true
+                                } else if (showUI && selectedIndex in 1 until BUTTON_COUNT) {
                                     confirmNewCode = false
                                     selectedIndex -= 1
                                     true
@@ -394,6 +447,12 @@ class MainActivity : ComponentActivity() {
                                     confirmNewCode = false
                                     selectedIndex += 1
                                     true
+                                } else if (showUI && selectedIndex >= BUTTON_COUNT && !uninstallFocused &&
+                                    allApps.value.getOrNull(selectedIndex - BUTTON_COUNT) != null
+                                ) {
+                                    // From an app row to its Uninstall button, the only way to reach it by key.
+                                    uninstallFocused = true
+                                    true
                                 } else false
                             }
                             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -403,6 +462,8 @@ class MainActivity : ComponentActivity() {
                                 if (showUI) {
                                     if (selectedIndex in 0 until BUTTON_COUNT) {
                                         activate(selectedIndex)
+                                    } else if (uninstallFocused) {
+                                        uninstallAppAt(selectedIndex - BUTTON_COUNT)
                                     } else {
                                         launchAppAt(selectedIndex - BUTTON_COUNT)
                                     }
@@ -558,6 +619,8 @@ class MainActivity : ComponentActivity() {
                                         .pointerInput(app.packageName) {
                                             detectTapGestures {
                                                 selectedIndex = itemIndex
+                                                uninstallFocused = false
+                                                armedUninstall = null
                                                 launchAppAt(index)
                                             }
                                         }
@@ -596,6 +659,17 @@ class MainActivity : ComponentActivity() {
                                             color = OverlayPalette.TextSecondary
                                         )
                                     }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    // A tap on the button selects it and counts as a press. The row's own tap
+                                    // handler does not see it, because the button handles the touch first.
+                                    UninstallButton(
+                                        focused = selected && uninstallFocused,
+                                        armed = armedUninstall == app.packageName,
+                                    ) {
+                                        selectedIndex = itemIndex
+                                        uninstallFocused = true
+                                        uninstallAppAt(index)
+                                    }
                                 }
                                 HorizontalDivider(
                                     thickness = 1.dp,
@@ -620,6 +694,37 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * The Uninstall button at the right of an app row. It is drawn by hand, not as a Material button,
+     * so it never takes keyboard focus: the D-pad is handled for the whole screen, and [focused] says
+     * whether the selection is on this button. It is outlined while selected and turns red once it has
+     * been pressed a first time.
+     */
+    @Composable
+    private fun UninstallButton(focused: Boolean, armed: Boolean, onClick: () -> Unit) {
+        val shape = RoundedCornerShape(8.dp)
+        val currentOnClick by rememberUpdatedState(onClick)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .pointerInput(Unit) { detectTapGestures { currentOnClick() } }
+                .background(if (armed) OverlayPalette.DangerFill else OverlayPalette.ButtonFill, shape)
+                .border(
+                    width = if (focused) 1.5.dp else 0.dp,
+                    color = if (focused) OverlayPalette.Accent else Color.Transparent,
+                    shape = shape
+                )
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = if (armed) "Press again" else "Uninstall",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (armed) OverlayPalette.Text else OverlayPalette.Message
+            )
         }
     }
 
