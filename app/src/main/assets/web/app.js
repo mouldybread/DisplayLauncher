@@ -212,7 +212,6 @@
             }
             saveHidden();
             renderApps(filterApps());
-            if (!isHidden) showMessage('success', 'Hid ' + app.name);
         });
         return button;
     }
