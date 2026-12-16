@@ -161,6 +161,38 @@ X-Access-Code: 123456
 
 ---
 
+### GET /api/icon
+
+Returns an app's launcher icon as a PNG image, 96 by 96 pixels. The web interface shows it at the left of each app. Name the app in the `package` query parameter, using a `packageName` from `GET /api/apps`.
+
+**Request:**
+
+```http
+GET /api/icon?package=com.android.chrome HTTP/1.1
+Host: [device-ip]:9091
+X-Access-Code: 123456
+```
+
+**Response:** `200` with `Content-Type: image/png` and the image as the body. Unlike every other response, it carries `Cache-Control: private, max-age=600`, so a browser keeps the icon for ten minutes. An app that is updated gets a fresh icon once that time has passed.
+
+**Status Codes:**
+- `200 OK` - The icon
+- `400` - The `package` parameter is missing or is not a package name (letters, digits, dots and underscores, up to 255 characters)
+- `404` - The app is not installed or not visible to the launcher
+- `500` - The device could not read the icon
+- `401`, `405`, `429` - see [Status Codes](#status-codes)
+
+**Error Response (`404`):**
+
+```json
+{
+  "success": false,
+  "message": "No icon for this app"
+}
+```
+
+---
+
 ### POST /api/launch
 
 Launch an application by package name.
@@ -547,6 +579,9 @@ Replace `123456` with your device's code.
 # Get all apps
 curl -H 'X-Access-Code: 123456' http://192.168.1.100:9091/api/apps
 
+# Save an app's icon as a PNG file
+curl -H 'X-Access-Code: 123456' -o chrome.png 'http://192.168.1.100:9091/api/icon?package=com.android.chrome'
+
 # Launch Chrome
 curl -X POST http://192.168.1.100:9091/api/launch \
   -H 'X-Access-Code: 123456' \
@@ -760,7 +795,7 @@ data:
 
 ## Error Handling
 
-All endpoints return JSON with a `success` boolean field (except the `GET /api/apps` and `GET /api/settings` success responses, and the plain text `Not Found` for an unknown path). Check the HTTP status first, then this field.
+All endpoints return JSON with a `success` boolean field (except the `GET /api/apps` and `GET /api/settings` success responses, the `GET /api/icon` success response, which is a PNG image, and the plain text `Not Found` for an unknown path). Check the HTTP status first, then this field.
 
 **Common Errors:**
 
