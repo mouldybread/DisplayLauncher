@@ -23,7 +23,8 @@
     --good-text: #155724;
     --bad-bg: #f8d7da;
     --bad-text: #721c24;
-    --error-text: red;
+    --error-text: #b02a37;
+    --warn-text: #8a5a00;
     --header-btn-bg: rgba(255, 255, 255, 0.2);
     --header-btn-border: rgba(255, 255, 255, 0.6);
     --header-btn-active-bg: rgba(0, 0, 0, 0.3);
@@ -57,6 +58,7 @@
     --bad-bg: #4a2226;
     --bad-text: #f8bcc1;
     --error-text: #ff8a80;
+    --warn-text: #ffcd39;
     --header-btn-bg: rgba(255, 255, 255, 0.12);
     --header-btn-border: rgba(255, 255, 255, 0.45);
     --header-btn-active-bg: rgba(0, 0, 0, 0.45);
@@ -89,6 +91,7 @@
         --bad-bg: #4a2226;
         --bad-text: #f8bcc1;
         --error-text: #ff8a80;
+        --warn-text: #ffcd39;
         --header-btn-bg: rgba(255, 255, 255, 0.12);
         --header-btn-border: rgba(255, 255, 255, 0.45);
         --header-btn-active-bg: rgba(0, 0, 0, 0.45);
@@ -102,7 +105,7 @@ body {
     background: var(--page-bg);
     color: var(--text);
     min-height: 100vh;
-    padding: 20px;
+    padding: 0 20px 20px;
 }
 .container {
     max-width: 900px;
@@ -112,6 +115,45 @@ body {
     box-shadow: 0 10px 40px var(--container-shadow);
     overflow: hidden;
 }
+/* The status bar stays at the top of the window. It shows the connection to the device and the result of the last action. */
+.status-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1100;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    max-width: 900px;
+    margin: 0 auto 16px;
+    padding: 10px 14px;
+    background: var(--container-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 2px 8px var(--container-shadow);
+    font-size: 14px;
+}
+.status-bar .conn { font-weight: bold; }
+.status-bar .conn-connected { color: var(--good-text); }
+.status-bar .conn-stale { color: var(--warn-text); }
+.status-bar .conn-unreachable { color: var(--error-text); }
+.status-bar .refreshed { color: var(--text-muted); font-size: 12px; }
+.status-bar .message {
+    display: block;
+    flex: 1;
+    min-width: 160px;
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--text);
+    text-align: right;
+}
+.status-bar .message.success { background: none; color: var(--good-text); }
+.status-bar .message.error { background: none; color: var(--error-text); }
+.status-bar .message.warn { background: none; color: var(--warn-text); }
 .header {
     background: var(--header-bg);
     color: var(--header-text);
@@ -308,7 +350,6 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     font-size: 14px;
     overflow-wrap: anywhere;
 }
-#esphomeMessage { margin: 12px 0 0; }
 .launch-btn:disabled, .uninstall-btn:disabled {
     opacity: 0.6;
     cursor: default;
@@ -379,3 +420,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 /* A hidden app, shown only while hidden apps are revealed. */
 .app-item.app-hidden { opacity: 0.5; }
 .app-item.app-hidden:hover { opacity: 0.8; }
+@media (max-width: 600px) {
+    body { padding: 0 10px 10px; }
+    .status-bar .message { text-align: left; }
+}

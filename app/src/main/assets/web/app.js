@@ -4,32 +4,82 @@
     const APP_POLL_MS = 5000;
     // How long the first press of Uninstall waits for the second.
     const UNINSTALL_ARM_MS = 3000;
+    // This many failed reads in a row change the connection from stale to unreachable.
+    const UNREACHABLE_AFTER = 3;
+    // What the status bar says when nothing was done yet.
+    const READY = 'Ready';
     // Where this browser keeps the packages the user hid.
     const HIDDEN_KEY = 'dl-hidden-apps';
     // Fixed vector icons for the hide and show buttons. They hold no data from the device.
     const EYE_SVG = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
     const EYE_OFF_SVG = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/><path class="stroke" d="M3 3L21 21"/></svg>';
+    const CONNECTION_LABELS = {
+        connecting: 'Connecting\u2026',
+        connected: '\u25CF Connected',
+        stale: '\u25CF Stale: the device did not answer',
+        unreachable: '\u25CF Device unreachable'
+    };
 
     let allApps = [];
     let lastAppsJson = '';
     let packageOps = false;
-    let healthCheckInterval;
     let appPollInterval;
-    let messageTimer;
     let armedButton = null;
     let armTimer;
     let hiddenApps = loadHidden();
     let showHidden = false;
+    let connection = 'connecting';
+    let failedInARow = 0;
+    let lastRefresh = null;
+    let shownEsphomeMessage = null;
 
     const appList = document.getElementById('appList');
     const revealBtn = document.getElementById('revealBtn');
 
+    function byId(id) {
+        return document.getElementById(id);
+    }
+
+    // ---- The status bar: the connection to the device and the result of the last action ----
+
+    // Shows a message in the status bar. It stays until the next one. The kind is success, error or warn.
+    function report(text, kind) {
+        const node = byId('status-message');
+        node.textContent = text;
+        node.className = 'message' + (kind ? ' ' + kind : '');
+    }
+
     function showMessage(type, text) {
-        const msg = document.getElementById('message');
-        msg.className = 'message ' + type;
-        msg.textContent = text;
-        clearTimeout(messageTimer);
-        messageTimer = setTimeout(function () { msg.className = 'message'; }, 3000);
+        report(text, type);
+    }
+
+    function pad(n) {
+        return n < 10 ? '0' + n : String(n);
+    }
+
+    function formatTime(date) {
+        return pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+    }
+
+    function renderConnection() {
+        const node = byId('connection-state');
+        node.textContent = CONNECTION_LABELS[connection];
+        node.className = 'conn conn-' + connection;
+        byId('last-refresh').textContent = lastRefresh ? 'Updated ' + formatTime(new Date(lastRefresh)) : '';
+    }
+
+    function markReachable() {
+        failedInARow = 0;
+        lastRefresh = Date.now();
+        connection = 'connected';
+        renderConnection();
+    }
+
+    // The last good list stays on screen. A first failure or two is stale, three in a row is unreachable.
+    function markFailed() {
+        failedInARow++;
+        connection = failedInARow >= UNREACHABLE_AFTER ? 'unreachable' : 'stale';
+        renderConnection();
     }
 
     function setListText(text, className) {
@@ -102,20 +152,22 @@
         try {
             await loadSettings();
             const response = await dlFetch('/api/apps');
+            if (!response.ok) throw new Error('HTTP ' + response.status);
             const text = await response.text();
             allApps = JSON.parse(text);
             lastAppsJson = text;
+            markReachable();
             renderApps(filterApps());
-            startHealthCheck();
             startAppPolling();
         } catch (error) {
+            markFailed();
             setListText('Error loading apps. Server may be down.', 'error-text');
             setTimeout(loadApps, 5000);
         }
     }
 
     // Re-reads the setting and the list, and redraws only when one of them changed. A failed read
-    // leaves the list as it is.
+    // leaves the list as it is and moves the connection state in the status bar.
     async function refreshApps() {
         const settingsChanged = await refreshSettings();
         let listChanged = false;
@@ -123,14 +175,18 @@
             const response = await dlFetch('/api/apps');
             if (response.ok) {
                 const text = await response.text();
+                markReachable();
                 if (text !== lastAppsJson) {
                     allApps = JSON.parse(text);
                     lastAppsJson = text;
                     listChanged = true;
                 }
+            } else {
+                markFailed();
             }
         } catch (error) {
             // Keep showing the last list.
+            markFailed();
         }
         if (settingsChanged || listChanged) renderApps(filterApps());
     }
@@ -143,18 +199,6 @@
         document.addEventListener('visibilitychange', function () {
             if (!document.hidden) refreshApps();
         });
-    }
-
-    function startHealthCheck() {
-        if (healthCheckInterval) clearInterval(healthCheckInterval);
-        healthCheckInterval = setInterval(async function () {
-            try {
-                const response = await fetch('/api/health');
-                if (!response.ok) throw new Error('Health check failed');
-            } catch (error) {
-                console.error('Server health check failed');
-            }
-        }, 30000);
     }
 
     function makeButton(className, label, onClick) {
@@ -297,7 +341,7 @@
             showMessage('error', 'Please select an APK file');
             return;
         }
-        showMessage('success', 'Uploading APK...');
+        report('Uploading APK...', '');
         const formData = new FormData();
         formData.append('file', fileInput.files[0]);
         try {
@@ -378,6 +422,19 @@
         return copied;
     }
 
+    // The ESPHome controller keeps its own message for a few seconds. It is shown in the status bar,
+    // and when the controller drops it the bar goes back to Ready, unless another message replaced it.
+    function drawEsphomeMessage(message) {
+        if (message === shownEsphomeMessage) return;
+        const previous = shownEsphomeMessage;
+        shownEsphomeMessage = message;
+        if (message) {
+            report(message.text, message.type);
+        } else if (previous && byId('status-message').textContent === previous.text) {
+            report(READY, '');
+        }
+    }
+
     function setupEsphome() {
         const api = window.DlEsphome;
         if (!api) return;
@@ -392,7 +449,6 @@
         const show = document.getElementById('esphomeShow');
         const copy = document.getElementById('esphomeCopy');
         const regen = document.getElementById('esphomeRegen');
-        const message = document.getElementById('esphomeMessage');
 
         function draw(current) {
             const status = current.status;
@@ -412,8 +468,7 @@
             show.textContent = current.key === null ? 'Show' : 'Hide';
             regen.textContent = current.armed ? 'Press again to confirm' : 'Regenerate key';
             [toggle, show, copy, regen].forEach(function (control) { control.disabled = current.busy; });
-            message.className = current.message ? 'message ' + current.message.type : 'message';
-            message.textContent = current.message ? current.message.text : '';
+            drawEsphomeMessage(current.message);
         }
 
         // The timers are wrapped: a browser refuses setTimeout called as a method of another object.
@@ -459,6 +514,7 @@
         }
     });
 
+    renderConnection();
     drawRevealButton();
     setupEsphome();
     loadApps();

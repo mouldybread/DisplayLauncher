@@ -2,7 +2,8 @@
 'use strict';
 // Web page test (#31): runs the control panel's app.js against a small fake page and a fake
 // clock, with no browser and no packages to install. It checks that the page keeps its app list
-// current by polling /api/apps, which is what shows an install or removal made on the device.
+// current by polling /api/apps, which is what shows an install or removal made on the device,
+// that the status bar follows the connection, and that apps can be hidden and shown again.
 //
 //   node scripts/ci/web-app-test.js
 
@@ -22,6 +23,7 @@ class Element {
         this.textContent = '';
         this.value = '';
         this.files = [];
+        this.attrs = {};
         this.listeners = {};
         this.hiddenClass = true;
         this.classList = { toggle: (name, force) => { if (name === 'hidden') this.hiddenClass = force; } };
@@ -31,6 +33,8 @@ class Element {
     append(...children) { children.forEach((child) => this.children.push(child)); }
     replaceChildren(...children) { this.children = children; this.replaceCount += 1; }
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    setAttribute(name, value) { this.attrs[name] = value; }
+    click() { (this.listeners.click || []).forEach((fn) => fn()); }
 }
 
 const app = (name, packageName) => ({ name, packageName });
@@ -85,6 +89,7 @@ async function fakeFetch(url) {
         if (server.mode === 'error') return { ok: false, status: 500, text: async () => '{}', json: async () => ({}) };
         return reply(JSON.stringify(server.apps));
     }
+    if (url === '/api/launch') return reply(JSON.stringify({ success: true, message: 'App launched successfully' }));
     return reply('{}');
 }
 
@@ -103,14 +108,18 @@ const listed = () => elements.appList.children
     .filter((item) => item.className === 'app-item')
     .map((item) => item.children[0].children[1].textContent);
 const redraws = () => elements.appList.replaceCount;
-// The buttons of each row: Launch, and Uninstall while Remote install is on.
+// The buttons of each row: Launch, Uninstall while Remote install is on, and the hide button.
 const buttonCounts = () => elements.appList.children.map((item) => item.children[1].children.length);
+const rowButtons = (index) => elements.appList.children[index].children[1].children;
+const connection = () => elements['connection-state'].className;
 
 async function main() {
     server.apps = [ALPHA, BETA];
     vm.runInContext(fs.readFileSync(APP_JS, 'utf8'), context, { filename: 'app.js' });
     await flush();
     assert.deepStrictEqual(listed(), ['com.example.alpha', 'com.example.beta'], 'the first load shows the apps');
+    assert.strictEqual(connection(), 'conn conn-connected', 'the status bar says connected after the first load');
+    assert.ok(/^Updated \d\d:\d\d:\d\d$/.test(elements['last-refresh'].textContent), 'the status bar shows when the list was last read');
 
     // Each row carries the app's icon, read from the device. The style sheet puts it at the left.
     const icons = elements.appList.children.map((item) => item.children.find((child) => /\bapp-icon\b/.test(child.className)));
@@ -118,6 +127,12 @@ async function main() {
     assert.deepStrictEqual(icons.map((icon) => icon.src),
         ['/api/icon?package=com.example.alpha', '/api/icon?package=com.example.beta'], 'each icon is read by package name');
     assert.ok(icons.every((icon) => icon.alt === ''), 'the icons are decoration, so they have no text');
+
+    // The result of an action goes to the status bar.
+    rowButtons(0)[0].click();
+    await flush();
+    assert.strictEqual(elements['status-message'].textContent, 'Launched Alpha', 'a launch is reported in the status bar');
+    assert.strictEqual(elements['status-message'].className, 'message success', 'a success is marked as one');
 
     server.apps = [ALPHA, BETA, GAMMA];
     await advance(POLL_MS);
@@ -135,22 +150,29 @@ async function main() {
 
     // Remote install is switched on the device, not on the page. The page follows it by itself.
     assert.strictEqual(elements.uploadSection.hiddenClass, true, 'Install APK is hidden while Remote install is off');
-    assert.deepStrictEqual(buttonCounts(), [1, 1], 'no Uninstall buttons while Remote install is off');
+    assert.deepStrictEqual(buttonCounts(), [2, 2], 'Launch and hide only while Remote install is off');
     server.remote = true;
     await advance(POLL_MS);
     assert.strictEqual(elements.uploadSection.hiddenClass, false, 'Install APK shows when Remote install is turned on, without a reload');
-    assert.deepStrictEqual(buttonCounts(), [2, 2], 'Uninstall buttons show when Remote install is turned on, without a reload');
+    assert.deepStrictEqual(buttonCounts(), [3, 3], 'Uninstall buttons show when Remote install is turned on, without a reload');
     server.remote = false;
     await advance(POLL_MS);
     assert.strictEqual(elements.uploadSection.hiddenClass, true, 'Install APK hides when Remote install is turned off');
-    assert.deepStrictEqual(buttonCounts(), [1, 1], 'Uninstall buttons go away when Remote install is turned off');
+    assert.deepStrictEqual(buttonCounts(), [2, 2], 'Uninstall buttons go away when Remote install is turned off');
 
     server.mode = 'down';
     await advance(POLL_MS);
+    assert.strictEqual(connection(), 'conn conn-stale', 'one failed read is stale');
     server.mode = 'error';
     await advance(POLL_MS);
+    assert.strictEqual(connection(), 'conn conn-stale', 'two failed reads are still stale');
+    server.mode = 'down';
+    await advance(POLL_MS);
+    assert.strictEqual(connection(), 'conn conn-unreachable', 'three failed reads in a row are unreachable');
     server.mode = 'ok';
     assert.deepStrictEqual(listed(), ['com.example.alpha', 'com.example.gamma'], 'a failed read keeps the last list');
+    await advance(POLL_MS);
+    assert.strictEqual(connection(), 'conn conn-connected', 'the next good read is connected again');
 
     doc.hidden = true;
     server.apps = [ALPHA];
@@ -162,6 +184,18 @@ async function main() {
     (documentListeners.visibilitychange || []).forEach((fn) => fn());
     await flush();
     assert.deepStrictEqual(listed(), ['com.example.alpha'], 'the list is refreshed as soon as the tab is visible again');
+
+    // Hide and show. The hide button is the last button of a row. Nothing is kept without browser storage.
+    rowButtons(0)[rowButtons(0).length - 1].click();
+    assert.deepStrictEqual(listed(), [], 'a hidden app leaves the list');
+    elements.revealBtn.click();
+    assert.deepStrictEqual(elements.appList.children.map((item) => item.className), ['app-item app-hidden'],
+        'the reveal button shows hidden apps, marked so the style sheet greys them out');
+    assert.strictEqual(elements.revealBtn.attrs['aria-pressed'], 'true', 'the reveal button says it is pressed');
+    rowButtons(0)[rowButtons(0).length - 1].click();
+    assert.deepStrictEqual(listed(), ['com.example.alpha'], 'pressing the eye on a hidden app shows it again');
+    elements.revealBtn.click();
+    assert.deepStrictEqual(listed(), ['com.example.alpha'], 'the list is unchanged once nothing is hidden');
 
     elements.searchBox.value = 'gamma';
     elements.searchBox.listeners.input.forEach((fn) => fn());

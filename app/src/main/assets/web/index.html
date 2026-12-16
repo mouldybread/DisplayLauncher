@@ -10,6 +10,11 @@
     <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+    <div class="status-bar">
+        <span id="connection-state" class="conn conn-connecting" role="status">Connecting&hellip;</span>
+        <span id="last-refresh" class="refreshed"></span>
+        <span id="status-message" class="message" role="status" aria-live="polite">Ready</span>
+    </div>
     <div class="container">
         <div class="header">
             <div class="header-row">
@@ -22,8 +27,6 @@
             </div>
         </div>
         <div class="content">
-            <div id="message" class="message"></div>
-
             <div class="search-row">
                 <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
                 <button type="button" id="revealBtn" class="reveal-btn" aria-pressed="false" aria-label="Show hidden apps" title="Show hidden apps"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
@@ -58,7 +61,6 @@
                         <button type="button" id="esphomeRegen" class="uninstall-btn">Regenerate key</button>
                     </div>
                 </div>
-                <div id="esphomeMessage" class="message" role="status"></div>
             </section>
         </div>
     </div>
