@@ -5,25 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="color-scheme" content="light dark">
     <title>Display Launcher - Control Panel</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+    <div class="status-bar">
+        <span id="connection-state" class="conn conn-connecting" role="status">Connecting&hellip;</span>
+        <span id="last-refresh" class="refreshed"></span>
+        <span id="status-message" class="message" role="status" aria-live="polite">Ready</span>
+    </div>
     <div class="container">
         <div class="header">
             <div class="header-row">
-                <h1><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><rect class="logo-tile" x="4" y="4" width="92" height="92" rx="22"/><g transform="translate(10 11.6) scale(0.8)"><path class="logo-glyph" d="M22 36L22 92L78 92L78 36L69 36L69 83L31 83L31 36ZM50 4L78 30L22 30ZM40 30H60V72H40Z"/></g></svg>Display Launcher<span class="status-indicator" title="Server running"></span></h1>
+                <h1><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><rect class="logo-tile" x="4" y="4" width="92" height="92" rx="22"/><g transform="translate(10 11.6) scale(0.8)"><path class="logo-glyph" d="M22 36L22 92L78 92L78 36L69 36L69 83L31 83L31 36ZM50 4L78 30L22 30ZM40 30H60V72H40Z"/></g></svg>Display Launcher</h1>
                 <div class="header-actions">
-                    <button type="button" id="esphomeBtn" class="theme-toggle" aria-expanded="false" aria-controls="esphomeBox">ESPHome</button>
+                    <button type="button" id="esphomeBtn" class="theme-toggle" aria-expanded="false" aria-controls="esphomeBox"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L2 11.5H5V20.5H10V14.5H14V20.5H19V11.5H22Z"/></svg><span>ESPHome</span></button>
                     <button type="button" id="themeToggle" class="theme-toggle">Auto</button>
                     <button type="button" id="logoutBtn" class="logout-btn">Log out</button>
                 </div>
             </div>
         </div>
         <div class="content">
-            <div id="message" class="message"></div>
-
-            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
+            <div class="search-row">
+                <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
+                <button type="button" id="revealBtn" class="reveal-btn" aria-pressed="false" aria-label="Show hidden apps" title="Show hidden apps"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
             <div id="appList" class="loading">Loading apps...</div>
 
             <div id="uploadSection" class="upload-section hidden">
@@ -32,29 +39,28 @@
                 <button type="button" id="uploadBtn" class="launch-btn">Upload &amp; Install</button>
             </div>
 
-            <section id="esphomeBox" class="esphome-box hidden" aria-label="ESPHome">
-                <h2>ESPHome</h2>
-                <dl class="esphome-facts">
-                    <dt>Status</dt>
-                    <dd id="esphomeState">Loading...</dd>
-                    <dt>Device name</dt>
-                    <dd id="esphomeName">-</dd>
-                    <dt>Port</dt>
-                    <dd id="esphomePort">-</dd>
-                    <dt>Connected clients</dt>
-                    <dd id="esphomeClients">-</dd>
-                </dl>
-                <div class="esphome-actions">
+            <section id="esphomeBox" class="esphome-box hidden" aria-label="ESPHome Impersonation">
+                <div class="esphome-head">
+                    <h2>ESPHome Impersonation</h2>
                     <button type="button" id="esphomeToggle" class="launch-btn">Turn on</button>
                 </div>
-                <p class="hint">Encryption key to enter in Home Assistant</p>
-                <code id="esphomeKey" class="esphome-key">Hidden</code>
-                <div class="esphome-actions">
-                    <button type="button" id="esphomeShow" class="launch-btn">Show</button>
-                    <button type="button" id="esphomeCopy" class="launch-btn">Copy</button>
-                    <button type="button" id="esphomeRegen" class="uninstall-btn">Regenerate key</button>
+                <dl class="esphome-facts">
+                    <div><dt>Status</dt><dd id="esphomeState">Loading...</dd></div>
+                    <div><dt>Device name</dt><dd id="esphomeName">-</dd></div>
+                    <div><dt>Port</dt><dd id="esphomePort">-</dd></div>
+                    <div><dt>Connected clients</dt><dd id="esphomeClients">-</dd></div>
+                </dl>
+                <div class="esphome-keyrow">
+                    <div class="esphome-keybox">
+                        <p class="hint">Encryption key to enter in Home Assistant</p>
+                        <code id="esphomeKey" class="esphome-key">Hidden</code>
+                    </div>
+                    <div class="esphome-actions">
+                        <button type="button" id="esphomeShow" class="launch-btn">Show</button>
+                        <button type="button" id="esphomeCopy" class="launch-btn">Copy</button>
+                        <button type="button" id="esphomeRegen" class="uninstall-btn">Regenerate key</button>
+                    </div>
                 </div>
-                <div id="esphomeMessage" class="message" role="status"></div>
             </section>
         </div>
     </div>

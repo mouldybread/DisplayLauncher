@@ -536,7 +536,7 @@ async function pageChecks() {
         await p.click('esphomeToggle');
         assert.strictEqual(p.text('esphomeState'), 'On, running');
         assert.strictEqual(p.text('esphomeToggle'), 'Turn off');
-        assert.strictEqual(p.el('esphomeMessage').className, 'message success');
+        assert.strictEqual(p.el('status-message').className, 'message success');
         await p.click('esphomeToggle');
         assert.strictEqual(p.text('esphomeState'), 'Off');
         assert.strictEqual(p.text('esphomeToggle'), 'Turn on');
@@ -567,7 +567,7 @@ async function pageChecks() {
         assert.strictEqual(p.areas[0].value, '', 'the text area still holds the key');
         assert.strictEqual(p.body.children.length, 0, 'the text area is still in the page');
         assert.strictEqual(p.text('esphomeKey'), 'Hidden');
-        assert.strictEqual(p.text('esphomeMessage'), 'Key copied.');
+        assert.strictEqual(p.text('status-message'), 'Key copied.');
     });
 
     await check('Copy in a secure page uses the clipboard and makes no text area', async () => {
@@ -593,7 +593,7 @@ async function pageChecks() {
         await p.click('esphomeRegen');
         assert.strictEqual(p.server.count('POST', '/api/esphome/regenerate-key'), 1);
         assert.strictEqual(p.text('esphomeKey'), KEY_TWO);
-        assert.strictEqual(p.text('esphomeMessage'), 'New key saved. 2 clients were disconnected.');
+        assert.strictEqual(p.text('status-message'), 'New key saved. 2 clients were disconnected.');
         assert.strictEqual(p.text('esphomeRegen'), 'Regenerate key');
     });
 

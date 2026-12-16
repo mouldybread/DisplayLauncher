@@ -5,6 +5,7 @@ object WebAssets {
     const val MIME_JS = "application/javascript; charset=utf-8"
     const val MIME_CSS = "text/css; charset=utf-8"
     const val MIME_HTML_UTF8 = "text/html; charset=utf-8"
+    const val MIME_SVG = "image/svg+xml; charset=utf-8"
 
     class Asset(val path: String, val mime: String)
 
@@ -20,6 +21,7 @@ object WebAssets {
         "/session.js" to Asset("web/session.js", MIME_JS),
         "/theme.js" to Asset("web/theme.js", MIME_JS),
         "/style.css" to Asset("web/style.css", MIME_CSS),
+        "/favicon.svg" to Asset("web/favicon.svg", MIME_SVG),
     )
 
     /** Served after authentication, for GET and HEAD only. */

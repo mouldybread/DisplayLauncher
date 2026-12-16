@@ -23,8 +23,8 @@
     --good-text: #155724;
     --bad-bg: #f8d7da;
     --bad-text: #721c24;
-    --error-text: red;
-    --indicator: #28a745;
+    --error-text: #b02a37;
+    --warn-text: #8a5a00;
     --header-btn-bg: rgba(255, 255, 255, 0.2);
     --header-btn-border: rgba(255, 255, 255, 0.6);
     --header-btn-active-bg: rgba(0, 0, 0, 0.3);
@@ -58,7 +58,7 @@
     --bad-bg: #4a2226;
     --bad-text: #f8bcc1;
     --error-text: #ff8a80;
-    --indicator: #4caf50;
+    --warn-text: #ffcd39;
     --header-btn-bg: rgba(255, 255, 255, 0.12);
     --header-btn-border: rgba(255, 255, 255, 0.45);
     --header-btn-active-bg: rgba(0, 0, 0, 0.45);
@@ -91,7 +91,7 @@
         --bad-bg: #4a2226;
         --bad-text: #f8bcc1;
         --error-text: #ff8a80;
-        --indicator: #4caf50;
+        --warn-text: #ffcd39;
         --header-btn-bg: rgba(255, 255, 255, 0.12);
         --header-btn-border: rgba(255, 255, 255, 0.45);
         --header-btn-active-bg: rgba(0, 0, 0, 0.45);
@@ -105,7 +105,7 @@ body {
     background: var(--page-bg);
     color: var(--text);
     min-height: 100vh;
-    padding: 20px;
+    padding: 0 20px 20px;
 }
 .container {
     max-width: 900px;
@@ -115,12 +115,52 @@ body {
     box-shadow: 0 10px 40px var(--container-shadow);
     overflow: hidden;
 }
+/* The status bar stays at the top of the window. It shows the connection to the device and the result of the last action. */
+.status-bar {
+    position: sticky;
+    top: 0;
+    z-index: 1100;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    max-width: 900px;
+    margin: 0 auto 16px;
+    padding: 10px 14px;
+    background: var(--container-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+    box-shadow: 0 2px 8px var(--container-shadow);
+    font-size: 14px;
+}
+.status-bar .conn { font-weight: bold; }
+.status-bar .conn-connected { color: var(--good-text); }
+.status-bar .conn-stale { color: var(--warn-text); }
+.status-bar .conn-unreachable { color: var(--error-text); }
+.status-bar .refreshed { color: var(--text-muted); font-size: 12px; }
+.status-bar .message {
+    display: block;
+    flex: 1;
+    min-width: 160px;
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--text);
+    text-align: right;
+}
+.status-bar .message.success { background: none; color: var(--good-text); }
+.status-bar .message.error { background: none; color: var(--error-text); }
+.status-bar .message.warn { background: none; color: var(--warn-text); }
 .header {
     background: var(--header-bg);
     color: var(--header-text);
     padding: 30px;
 }
-h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; gap: 12px; }
+/* The title is a normal text line with the logo inline, so the baseline of the header row is the baseline of the letters. */
+h1 { font-size: 28px; margin-bottom: 10px; }
 .subtitle { opacity: 0.9; font-size: 14px; }
 .content { padding: 30px; }
 .search-box {
@@ -235,23 +275,11 @@ h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; g
 }
 .message.success { background: var(--good-bg); color: var(--good-text); display: block; }
 .message.error { background: var(--bad-bg); color: var(--bad-text); display: block; }
-.status-indicator {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--indicator);
-    margin-right: 8px;
-    animation: pulse 2s infinite;
-}
-@keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.5; }
-}
 .hidden { display: none !important; }
 .empty { text-align: center; color: var(--text-muted); }
 .error-text { color: var(--error-text); }
-.header-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+/* Baseline alignment: the bottom of the letters of the buttons lines up with the bottom of the title. */
+.header-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .header-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .logout-btn, .theme-toggle {
     padding: 8px 16px;
@@ -263,42 +291,57 @@ h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; g
     font-size: 14px;
     white-space: nowrap;
 }
-.login-form { display: grid; gap: 12px; max-width: 360px; }
+.login-form { display: grid; gap: 12px; max-width: 360px; margin: 0 auto; text-align: center; }
 .login-form label { font-weight: 600; color: var(--text); }
 .code-input { letter-spacing: 0.3em; font-size: 24px; text-align: center; margin-bottom: 0; }
 .hint { font-size: 13px; color: var(--text-muted); }
 .esphome-box {
     margin-top: 20px;
-    padding: 20px;
+    padding: 16px 20px;
     background: var(--surface);
     border-radius: 8px;
     border: 1px solid var(--border);
 }
+/* The title and the on/off switch share the first line. */
+.esphome-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
 .esphome-box h2 {
     font-size: 18px;
-    margin-bottom: 12px;
     color: var(--text);
 }
-.esphome-box .message { margin-bottom: 0; }
+.esphome-box .launch-btn, .esphome-box .uninstall-btn { padding: 8px 16px; }
+/* The four facts sit side by side and wrap on a narrow screen. */
 .esphome-facts {
     display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
-    margin-bottom: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px 16px;
+    margin-bottom: 16px;
     font-size: 14px;
 }
-.esphome-facts dt { color: var(--text-muted); }
+.esphome-facts dt { font-size: 12px; color: var(--text-muted); margin-bottom: 2px; }
 .esphome-facts dd { color: var(--text); overflow-wrap: anywhere; }
+/* The key and its three buttons share a line, and the buttons wrap under the key on a narrow screen. */
+.esphome-keyrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px 12px;
+}
+.esphome-keybox { flex: 1 1 260px; min-width: 0; }
 .esphome-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 12px 0;
 }
 .esphome-key {
     display: block;
     margin-top: 6px;
-    padding: 10px 12px;
+    padding: 8px 12px;
     background: var(--input-bg);
     color: var(--input-text);
     border: 1px solid var(--border);
@@ -324,12 +367,60 @@ h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; g
 .upload-section { margin-top: 20px; margin-bottom: 0; }
 /* The ESPHome button is darker while its box is open. */
 .theme-toggle.active { background: var(--header-btn-active-bg); }
-/* The logo is the Android banner tile: a light rounded square with the dark mark, on the gradient. */
-.logo { width: 1.6em; height: 1.6em; flex-shrink: 0; }
+/* The logo is the Android banner tile: a light rounded square with the dark mark, on the gradient. It sits in the
+   title line, lowered so its middle lines up with the middle of the capital letters. */
+.logo { width: 1.6em; height: 1.6em; margin-right: 12px; vertical-align: -0.42em; }
 .logo-tile { fill: var(--logo-tile); }
 .logo-glyph { fill: var(--logo-glyph); }
-h1 .status-indicator { margin: 0 0 0 4px; }
 /* Vector icons take the colour of the text around them. */
 .icon { width: 1.1em; height: 1.1em; flex-shrink: 0; fill: currentColor; }
-.icon .stroke { fill: none; stroke: currentColor; stroke-width: 2; }
+.icon .stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .logout-btn, .theme-toggle { display: inline-flex; align-items: center; gap: 8px; }
+/* The label of a button with an icon sets the baseline of the button. */
+.theme-toggle > span { align-self: baseline; }
+/* The app icon sits at the left of its row. It comes last in the markup, so order moves it first. */
+.app-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.app-icon { order: -1; width: 44px; height: 44px; margin-right: 14px; border-radius: 10px; flex-shrink: 0; object-fit: contain; }
+.app-icon.placeholder { background: var(--border); }
+/* The search box with the square button that reveals hidden apps. The button is as tall as the box. */
+.search-row { display: flex; gap: 10px; margin-bottom: 20px; }
+.search-row .search-box { flex: 1; min-width: 0; width: auto; margin-bottom: 0; }
+.reveal-btn {
+    align-self: stretch;
+    aspect-ratio: 1 / 1;
+    min-width: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--input-bg);
+    color: var(--accent);
+    border: 2px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.3s;
+}
+.reveal-btn:hover { border-color: var(--accent); }
+.reveal-btn.active { background: var(--btn-bg); color: var(--btn-text); border-color: transparent; }
+.reveal-btn .icon { width: 24px; height: 24px; }
+/* The hide button sits next to Uninstall and stretches to the same height as the other buttons in the row. */
+.hide-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 12px;
+    background: var(--input-bg);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
+}
+.hide-btn:hover { color: var(--accent); border-color: var(--accent); }
+.hide-btn .icon { width: 18px; height: 18px; }
+/* A hidden app, shown only while hidden apps are revealed. */
+.app-item.app-hidden { opacity: 0.5; }
+.app-item.app-hidden:hover { opacity: 0.8; }
+@media (max-width: 600px) {
+    body { padding: 0 10px 10px; }
+    .status-bar .message { text-align: left; }
+}

@@ -14,7 +14,10 @@
 
 set -u
 
-PKG=com.tpn.displaylauncher
+# A debug build is installed as com.tpn.displaylauncher.debug, but its classes keep the namespace
+# com.tpn.displaylauncher, so an activity is started with its full class name.
+PKG=com.tpn.displaylauncher.debug
+MAIN=com.tpn.displaylauncher.MainActivity
 BASE=http://127.0.0.1:9091
 OUT=${SMOKE_OUT:-smoke-artifacts}
 APK=${APK:-app/build/outputs/apk/debug/app-debug.apk}
@@ -68,7 +71,7 @@ fi
 
 adb wait-for-device
 adb install -r -g "$APK" || { echo "APK install failed" >&2; exit 2; }
-adb shell am start -W -n "$PKG/.MainActivity" > "$OUT/am-start.txt" 2>&1 || true
+adb shell am start -W -n "$PKG/$MAIN" > "$OUT/am-start.txt" 2>&1 || true
 adb forward tcp:9091 tcp:9091
 
 up=0
@@ -78,7 +81,7 @@ for i in $(seq 1 45); do
     break
   fi
   if [ $((i % 5)) -eq 0 ]; then
-    adb shell am start -n "$PKG/.MainActivity" > /dev/null 2>&1 || true
+    adb shell am start -n "$PKG/$MAIN" > /dev/null 2>&1 || true
   fi
   sleep 4
 done
@@ -123,6 +126,26 @@ check "launch response has a success field" jq -e 'has("success")' "$OUT/body.tx
 http GET /api/settings -H "X-Access-Code: $CODE"
 expect "settings with the code" 200
 check "remote install/uninstall is off by default" jq -e '.remotePackageOps == false' "$OUT/body.txt" > /dev/null
+
+# ---- App icons ------------------------------------------------------------------------------
+
+http GET "/api/icon?package=$PKG"
+expect "icon without a code is refused" 401
+
+http GET "/api/icon?package=$PKG" -H "X-Access-Code: $CODE"
+expect "icon of this app" 200
+check "icon is a PNG image" grep -qi '^content-type: image/png' "$OUT/headers.txt"
+check "icon may be cached by the browser" grep -qi '^cache-control: private, max-age=600' "$OUT/headers.txt"
+check "icon body starts with the PNG signature" test "$(head -c 4 "$OUT/body.txt" | tail -c 3)" = "PNG"
+
+http GET "/api/icon?package=com.example.not.installed" -H "X-Access-Code: $CODE"
+expect "icon of an app that is not installed" 404
+
+http GET "/api/icon?package=bad%20name" -H "X-Access-Code: $CODE"
+expect "icon with an invalid package name" 400
+
+http GET "/api/icon" -H "X-Access-Code: $CODE"
+expect "icon without the package parameter" 400
 
 # ---- Browser path: login and session cookie -------------------------------------------------
 

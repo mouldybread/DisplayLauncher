@@ -27,4 +27,7 @@ interface LauncherActions {
     fun installApkFromFile(apkFile: File): ActionResult
     fun installerPackages(): Set<String>
     fun cleanupOldApks()
+
+    /** The app's launcher icon as a PNG, or null when the package is not installed or not visible. */
+    fun getAppIconPng(packageName: String): ByteArray? = null
 }
