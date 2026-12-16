@@ -253,7 +253,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     font-size: 14px;
     white-space: nowrap;
 }
-.login-form { display: grid; gap: 12px; max-width: 360px; }
+.login-form { display: grid; gap: 12px; max-width: 360px; margin: 0 auto; text-align: center; }
 .login-form label { font-weight: 600; color: var(--text); }
 .code-input { letter-spacing: 0.3em; font-size: 24px; text-align: center; margin-bottom: 0; }
 .hint { font-size: 13px; color: var(--text-muted); }
