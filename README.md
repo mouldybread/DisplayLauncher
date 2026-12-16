@@ -28,29 +28,6 @@ A headless Android launcher designed for digital signage, kiosks, and remote dis
 
 <br clear="right">
 
-## Security
-
-The web interface and every API endpoint except `GET /api/health` need the device's six-digit access code. Open the settings overlay on the device (see [UI Access](#ui-access)) to see it.
-
-- Browsers log in once with the code and get a session cookie that lasts a year.
-- Scripts and Home Assistant send the code in an `X-Access-Code` header on every request.
-- Five wrong codes from one address lock that address out for a minute, doubling up to an hour. Twenty wrong codes in ten minutes lock everyone out for the rest of that window.
-- **New code** in the settings overlay replaces the code and logs out every browser.
-- Remote APK install and uninstall are off until you turn on **Remote install** in the settings overlay.
-- **Web server** in the settings overlay turns remote control off entirely.
-
-> [!WARNING]
-> The server uses plain HTTP. Anyone who can watch traffic on your network can read the code and session cookies. Use it only on a network you trust, and do not expose port 9091, or the ESPHome port 6053, to the internet or port-forward them. See [SECURITY.md](./SECURITY.md).
-
-### Upgrading from 0.3.x
-
-Earlier versions had no authentication. After upgrading, the web server is still on, but every client needs the code:
-
-1. Open the settings overlay on the device and note the code.
-2. Browsers: reload the page and log in with the code.
-3. Home Assistant and scripts: add `X-Access-Code: <code>` to every request ([HomeAssistant.md](./HomeAssistant.md), [API.md](./API.md)). Use the device's IP address, not a hostname: requests that name the device by hostname are refused.
-4. If you upload or uninstall apps remotely, turn on **Remote install** on the device.
-5. Check the HTTP status, not only `"success"`. A launch that fails now returns `4xx` or `5xx` instead of `200` with `"success": false`, and uninstall and upload return `202` because they only open a dialog on the device. A `launch-intent` request with `data` and no `action` is now a `VIEW` intent. See [API.md](./API.md#status-codes).
 
 ## Installation
 
@@ -58,7 +35,16 @@ Earlier versions had no authentication. After upgrading, the web server is still
 
 - Android 10 (API 29) or higher.
 - Android 14+ recommended for full foreground service type compliance.
-- Android 7.0 to 9 devices cannot install releases after v0.3.3. v0.3.3 is the last release for them and has no access code (see [Upgrading from 0.3.x](#upgrading-from-03x)), so use it only on a network you trust.
+
+### Setup Procedure
+
+1. Install the APK package on the target device.
+2. Launch the application locally.
+3. Press **D-Pad DOWN** 3 times rapidly (or tap the center of the screen 3 times within 1 second) to invoke the settings UI.
+4. Select **"Set as Default Launcher"** to register the app as the system home handler.
+
+> [!WARNING]
+> The server uses plain HTTP. Anyone who can watch traffic on your network can read the code and session cookies. Use it only on a network you trust, and do not expose port 9091, or the ESPHome port 6053, to the internet. See [SECURITY.md](./SECURITY.md).
 
 ### Verifying the Download
 
@@ -70,12 +56,20 @@ gh attestation verify DisplayLauncher-vX.Y.Z.apk --repo mouldybread/DisplayLaunc
 
 The check passes when GitHub holds a signed record that this repository's release workflow built that exact file. Each release also has a `.sha256` file: `sha256sum -c DisplayLauncher-vX.Y.Z.apk.sha256`. See [docs/releasing.md](./docs/releasing.md) for details.
 
-### Setup Procedure
 
-1. Install the APK package on the target device.
-2. Launch the application locally.
-3. Press **D-Pad DOWN** 3 times rapidly (or tap the center of the screen 3 times within 1 second) to invoke the settings UI.
-4. Select **"Set as Default Launcher"** to register the app as the system home handler.
+## Security
+
+The web interface and every API endpoint except `GET /api/health` need the device's six-digit access code. Open the settings overlay on the device (see [UI Access](#ui-access)) to see it.
+
+- Browsers log in once with the code and get a session cookie that lasts a year.
+- Scripts and Home Assistant send the code in an `X-Access-Code` header on every request.
+- Five wrong codes from one address lock that address out for a minute, doubling up to an hour. Twenty wrong codes in ten minutes lock everyone out for the rest of that window.
+- **New code** in the settings overlay replaces the code and logs out every browser.
+- Remote APK install and uninstall are off until you turn on **Remote install** in the settings overlay.
+- **Web server** in the settings overlay turns remote control off entirely.
+
+
+
 
 ## Usage
 
