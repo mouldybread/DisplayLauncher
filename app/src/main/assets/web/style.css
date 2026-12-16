@@ -221,6 +221,7 @@ h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; g
     background: var(--danger-hover);
     transform: translateY(-2px);
 }
+.uninstall-btn.armed { background: var(--danger-hover); box-shadow: 0 0 0 3px var(--accent-shadow-strong); }
 .loading { text-align: center; padding: 40px; color: var(--text-muted); }
 .message {
     padding: 12px;

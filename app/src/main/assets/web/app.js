@@ -2,6 +2,8 @@
 (function () {
     // How often the open page re-reads the app list, so installs and removals show up without a reload.
     const APP_POLL_MS = 5000;
+    // How long the first press of Uninstall waits for the second.
+    const UNINSTALL_ARM_MS = 3000;
 
     let allApps = [];
     let lastAppsJson = '';
@@ -9,6 +11,8 @@
     let healthCheckInterval;
     let appPollInterval;
     let messageTimer;
+    let armedButton = null;
+    let armTimer;
 
     const appList = document.getElementById('appList');
 
@@ -111,7 +115,37 @@
         return button;
     }
 
+    // Puts an armed Uninstall button back to its normal look.
+    function disarmUninstall() {
+        clearTimeout(armTimer);
+        if (armedButton) {
+            armedButton.textContent = 'Uninstall';
+            armedButton.classList.remove('armed');
+        }
+        armedButton = null;
+    }
+
+    // The first press arms the button, the second press within three seconds starts the uninstall.
+    // The device still shows its own confirmation dialog, which someone has to accept there.
+    function makeUninstallButton(app) {
+        const button = makeButton('uninstall-btn', 'Uninstall', function () {
+            if (armedButton !== button) {
+                disarmUninstall();
+                armedButton = button;
+                button.textContent = 'Press again to confirm';
+                button.classList.add('armed');
+                armTimer = setTimeout(disarmUninstall, UNINSTALL_ARM_MS);
+                return;
+            }
+            disarmUninstall();
+            uninstallApp(app);
+        });
+        return button;
+    }
+
     function renderApps(apps) {
+        armedButton = null;
+        clearTimeout(armTimer);
         if (apps.length === 0) {
             setListText('No apps found', 'empty');
             return;
@@ -134,7 +168,7 @@
             actions.className = 'app-actions';
             actions.appendChild(makeButton('launch-btn', 'Launch', function () { launchApp(app); }));
             if (packageOps) {
-                actions.appendChild(makeButton('uninstall-btn', 'Uninstall', function () { uninstallApp(app); }));
+                actions.appendChild(makeUninstallButton(app));
             }
 
             item.append(info, actions);
@@ -152,7 +186,6 @@
     }
 
     async function uninstallApp(app) {
-        if (!confirm('Uninstall ' + app.name + '?')) return;
         try {
             const result = await postJson('/api/uninstall', { packageName: app.packageName });
             showMessage(result.success ? 'success' : 'error', result.message);
