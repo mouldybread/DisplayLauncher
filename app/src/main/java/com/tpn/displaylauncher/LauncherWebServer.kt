@@ -3,6 +3,7 @@ package com.tpn.displaylauncher
 import android.util.Log
 import com.google.gson.Gson
 import fi.iki.elonen.NanoHTTPD
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -40,6 +41,7 @@ class LauncherWebServer(
     private val routes = RouteTable(
         WebAssets.PROTECTED.map { (path, page) -> Route(path, post = false) { asset(page) } } + listOf(
             Route("/api/apps", post = false) { getApps() },
+            Route("/api/icon", post = false) { appIcon(it.session) },
             Route("/api/settings", post = false) { settings() },
             Route("/api/launch", post = true) { launchApp(it.session, it.length) },
             Route("/api/launch-intent", post = true) { launchAppWithIntent(it.session, it.length) },
@@ -187,6 +189,23 @@ class LauncherWebServer(
         } catch (e: Exception) {
             Log.e(TAG, "Error getting apps (${e.javaClass.simpleName})")
             internalError()
+        }
+    }
+
+    /** An app's icon as a PNG, for the web page's app list. The browser may keep it for ten minutes. */
+    private fun appIcon(session: IHTTPSession): Response {
+        val name = session.parameters["package"]?.firstOrNull()
+        if (name == null || !PACKAGE_NAME.matches(name)) {
+            return failure(Response.Status.BAD_REQUEST, "A valid package parameter is required")
+        }
+        val png = try {
+            actions.getAppIconPng(name)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading an app icon (${e.javaClass.simpleName})")
+            return internalError()
+        } ?: return failure(Response.Status.NOT_FOUND, "No icon for this app")
+        return newFixedLengthResponse(Response.Status.OK, MIME_PNG, ByteArrayInputStream(png), png.size.toLong()).apply {
+            addHeader("Cache-Control", "private, max-age=600")
         }
     }
 
@@ -411,6 +430,10 @@ class LauncherWebServer(
         const val MAX_WORKERS = 8
         const val MAX_QUEUED = 16
         private const val MIME_JSON = "application/json"
+        private const val MIME_PNG = "image/png"
+
+        /** What the icon route accepts as a package name: letters, digits, dots and underscores. */
+        private val PACKAGE_NAME = Regex("[A-Za-z0-9._]{1,255}")
 
         const val CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; " +
             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; " +
@@ -421,7 +444,8 @@ class LauncherWebServer(
             response.addHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY)
             response.addHeader("X-Content-Type-Options", "nosniff")
             response.addHeader("Referrer-Policy", "same-origin")
-            response.addHeader("Cache-Control", "no-store")
+            // Everything is uncacheable unless the route says otherwise (the app icons do).
+            if (response.getHeader("Cache-Control") == null) response.addHeader("Cache-Control", "no-store")
             response.addHeader("Cross-Origin-Resource-Policy", "same-origin")
         }
 
