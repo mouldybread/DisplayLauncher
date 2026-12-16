@@ -4,6 +4,14 @@ name: PR checks
 # skipped, so the "PR gate" check fails on drafts by design and passes only when a ready PR's
 # mandatory jobs all succeed. No secrets are used; signing stays in build-release.yml.
 #
+# A ready PR that only changes docs skips the code jobs. The first job, "Detect code changes", lists
+# the files of the PR: it is docs only when every changed file (a renamed file counts under both
+# names) is under docs/ or is a Markdown file in the repository root. Anything else, including
+# .github/, runs everything. Pushes to master always run everything. The code jobs are skipped by
+# an "if" and not by a "paths" filter, so this workflow always runs and "PR gate" always reports.
+# The gate accepts the skipped jobs only for a ready PR that the detector called docs only, and it
+# fails when the detector itself failed.
+#
 # While #38 was developed, PRs into feature/esphome-integration got the same checks, except the
 # emulator job (smoke), and pushes to that branch ran the other jobs so that its commits had a
 # dependency snapshot. Only master triggers this workflow now: the integration branch is merged into
@@ -29,9 +37,44 @@ env:
   AIOESPHOMEAPI_VERSION: '46.34.0'
 
 jobs:
+  changes:
+    name: Detect code changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - name: List the changed files
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "Not a pull request: run everything."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          echo "Changed files:"
+          printf '%s\n' "$files"
+          if [ -z "$files" ] || printf '%s\n' "$files" | grep -Eqv '^(docs/.*|[^/]+[.]md)$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs changed: the code jobs are skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: Build, lint and unit tests
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -105,8 +148,10 @@ jobs:
   smoke:
     name: Android TV smoke test (API ${{ matrix.api-level }})
     # Runs on pushes to master and on non-draft PRs into master. A PR into the integration
-    # branch, and a push to it, skip it on purpose (#38); the gate job knows that.
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref == 'master')
+    # branch, and a push to it, skip it on purpose (#38); the gate job knows that. A docs only PR
+    # skips it too.
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref == 'master'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # API 29 is the minSdk (#7) and API 34 is the newest image tested. A matrix result is the
@@ -181,7 +226,8 @@ jobs:
 
   codeql:
     name: CodeQL (java-kotlin)
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -219,7 +265,8 @@ jobs:
 
   dependency-submission:
     name: Submit dependency graph
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # The only job with write access: it submits the resolved Gradle dependency graph, which
@@ -247,8 +294,8 @@ jobs:
 
   dependency-review:
     name: Dependency review
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    needs: dependency-submission
+    needs: [changes, dependency-submission]
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -263,7 +310,8 @@ jobs:
   # PyPI on 13 December 2026). When the number of interop tests changes, change the 2 below.
   esphome-interop:
     name: ESPHome interop (aioesphomeapi)
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -311,7 +359,7 @@ jobs:
   gate:
     name: PR gate
     if: always()
-    needs: [build, smoke, codeql, dependency-submission, dependency-review, esphome-interop]
+    needs: [changes, build, smoke, codeql, dependency-submission, dependency-review, esphome-interop]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -320,13 +368,16 @@ jobs:
       # Dependency review only runs on pull requests, so it is ignored on pushes.
       # The exceptions: smoke may be skipped on a non-draft PR whose base is not master (a
       # checkpoint PR into feature/esphome-integration, #38), and on a push to a branch other
-      # than master (a merge into that integration branch).
+      # than master (a merge into that integration branch). Every code job may be skipped on a
+      # non-draft PR that "Detect code changes" called docs only. A failed detector fails the gate.
       - name: Check required jobs
         env:
           EVENT: ${{ github.event_name }}
           DRAFT: ${{ github.event.pull_request.draft }}
           BASE: ${{ github.base_ref }}
           REF: ${{ github.ref }}
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
           BUILD: ${{ needs.build.result }}
           SMOKE: ${{ needs.smoke.result }}
           CODEQL: ${{ needs.codeql.result }}
@@ -334,11 +385,17 @@ jobs:
           REVIEW: ${{ needs.dependency-review.result }}
           INTEROP: ${{ needs.esphome-interop.result }}
         run: |
-          results="build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION esphome-interop=$INTEROP"
+          results="changes=$CHANGES build=$BUILD smoke=$SMOKE codeql=$CODEQL dependency-submission=$SUBMISSION esphome-interop=$INTEROP"
           if [ "$EVENT" = "pull_request" ]; then
             results="$results dependency-review=$REVIEW"
           fi
           echo "$results"
+
+          docs_only=false
+          if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ "$CHANGES" = "success" ] && [ "$CODE" = "false" ]; then
+            docs_only=true
+            echo "Only docs changed: the code jobs were skipped on purpose."
+          fi
 
           failed=""
           skipped=""
@@ -348,7 +405,9 @@ jobs:
             case "$result" in
               success) ;;
               skipped)
-                if [ "$name" = "smoke" ] && [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ -n "$BASE" ] && [ "$BASE" != "master" ]; then
+                if [ "$docs_only" = "true" ] && [ "$name" != "changes" ]; then
+                  echo "$name was skipped on purpose: only docs changed."
+                elif [ "$name" = "smoke" ] && [ "$EVENT" = "pull_request" ] && [ "$DRAFT" != "true" ] && [ -n "$BASE" ] && [ "$BASE" != "master" ]; then
                   echo "smoke was skipped on purpose: the PR base is $BASE, not master."
                 elif [ "$name" = "smoke" ] && [ "$EVENT" = "push" ] && [ "$REF" != "refs/heads/master" ]; then
                   echo "smoke was skipped on purpose: this push is to $REF, not master."
