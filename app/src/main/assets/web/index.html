@@ -12,13 +12,10 @@
     <div class="container">
         <div class="header">
             <div class="header-row">
-                <div>
-                    <h1><span class="status-indicator"></span>🚀 Display Launcher</h1>
-                    <p class="subtitle">Control Panel - Launch apps remotely via API</p>
-                </div>
+                <h1><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><rect class="logo-tile" x="4" y="4" width="92" height="92" rx="22"/><g transform="translate(10 11.6) scale(0.8)"><path class="logo-glyph" d="M22 36L22 92L78 92L78 36L69 36L69 83L31 83L31 36ZM50 4L78 30L22 30ZM40 30H60V72H40Z"/></g></svg>Display Launcher<span class="status-indicator" title="Server running"></span></h1>
                 <div class="header-actions">
                     <button type="button" id="esphomeBtn" class="theme-toggle" aria-expanded="false" aria-controls="esphomeBox">ESPHome</button>
-                    <button type="button" id="themeToggle" class="theme-toggle">🌓 Auto</button>
+                    <button type="button" id="themeToggle" class="theme-toggle">Auto</button>
                     <button type="button" id="logoutBtn" class="logout-btn">Log out</button>
                 </div>
             </div>
@@ -30,7 +27,7 @@
             <div id="appList" class="loading">Loading apps...</div>
 
             <div id="uploadSection" class="upload-section hidden">
-                <h2>📦 Install APK</h2>
+                <h2><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5L20 6.5L12 10.5L4 6.5ZM4 8.5L11 12V21L4 17.5ZM13 12L20 8.5V17.5L13 21Z"/></svg>Install APK</h2>
                 <input type="file" id="apkFile" accept=".apk" class="file-input">
                 <button type="button" id="uploadBtn" class="launch-btn">Upload &amp; Install</button>
             </div>
