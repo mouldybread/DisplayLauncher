@@ -62,6 +62,8 @@
     --header-btn-bg: rgba(255, 255, 255, 0.12);
     --header-btn-border: rgba(255, 255, 255, 0.45);
     --header-btn-active-bg: rgba(0, 0, 0, 0.45);
+    --logo-tile: #f5f1e8;
+    --logo-glyph: #101418;
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]):not([data-theme="dark"]) {
@@ -93,6 +95,8 @@
         --header-btn-bg: rgba(255, 255, 255, 0.12);
         --header-btn-border: rgba(255, 255, 255, 0.45);
         --header-btn-active-bg: rgba(0, 0, 0, 0.45);
+        --logo-tile: #f5f1e8;
+        --logo-glyph: #101418;
     }
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
