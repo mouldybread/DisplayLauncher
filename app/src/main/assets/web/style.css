@@ -333,7 +333,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 .logo-glyph { fill: var(--logo-glyph); }
 /* Vector icons take the colour of the text around them. */
 .icon { width: 1.1em; height: 1.1em; flex-shrink: 0; fill: currentColor; }
-.icon .stroke { fill: none; stroke: currentColor; stroke-width: 2; }
+.icon .stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .logout-btn, .theme-toggle { display: inline-flex; align-items: center; gap: 8px; }
 /* The label of a button with an icon sets the baseline of the button. */
 .theme-toggle > span { align-self: baseline; }
@@ -341,3 +341,41 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 .app-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .app-icon { order: -1; width: 44px; height: 44px; margin-right: 14px; border-radius: 10px; flex-shrink: 0; object-fit: contain; }
 .app-icon.placeholder { background: var(--border); }
+/* The search box with the square button that reveals hidden apps. The button is as tall as the box. */
+.search-row { display: flex; gap: 10px; margin-bottom: 20px; }
+.search-row .search-box { flex: 1; min-width: 0; width: auto; margin-bottom: 0; }
+.reveal-btn {
+    align-self: stretch;
+    aspect-ratio: 1 / 1;
+    min-width: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--input-bg);
+    color: var(--accent);
+    border: 2px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.3s;
+}
+.reveal-btn:hover { border-color: var(--accent); }
+.reveal-btn.active { background: var(--btn-bg); color: var(--btn-text); border-color: transparent; }
+.reveal-btn .icon { width: 24px; height: 24px; }
+/* The hide button sits next to Uninstall and stretches to the same height as the other buttons in the row. */
+.hide-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 12px;
+    background: var(--input-bg);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
+}
+.hide-btn:hover { color: var(--accent); border-color: var(--accent); }
+.hide-btn .icon { width: 18px; height: 18px; }
+/* A hidden app, shown only while hidden apps are revealed. */
+.app-item.app-hidden { opacity: 0.5; }
+.app-item.app-hidden:hover { opacity: 0.8; }

@@ -23,7 +23,10 @@
         <div class="content">
             <div id="message" class="message"></div>
 
-            <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
+            <div class="search-row">
+                <input type="text" id="searchBox" class="search-box" placeholder="Search apps...">
+                <button type="button" id="revealBtn" class="reveal-btn" aria-pressed="false" aria-label="Show hidden apps" title="Show hidden apps"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
             <div id="appList" class="loading">Loading apps...</div>
 
             <div id="uploadSection" class="upload-section hidden">

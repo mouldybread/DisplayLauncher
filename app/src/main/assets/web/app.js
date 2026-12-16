@@ -4,6 +4,11 @@
     const APP_POLL_MS = 5000;
     // How long the first press of Uninstall waits for the second.
     const UNINSTALL_ARM_MS = 3000;
+    // Where this browser keeps the packages the user hid.
+    const HIDDEN_KEY = 'dl-hidden-apps';
+    // Fixed vector icons for the hide and show buttons. They hold no data from the device.
+    const EYE_SVG = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+    const EYE_OFF_SVG = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z"/><circle cx="12" cy="12" r="3"/><path class="stroke" d="M3 3L21 21"/></svg>';
 
     let allApps = [];
     let lastAppsJson = '';
@@ -13,8 +18,11 @@
     let messageTimer;
     let armedButton = null;
     let armTimer;
+    let hiddenApps = loadHidden();
+    let showHidden = false;
 
     const appList = document.getElementById('appList');
+    const revealBtn = document.getElementById('revealBtn');
 
     function showMessage(type, text) {
         const msg = document.getElementById('message');
@@ -31,6 +39,25 @@
         p.className = className;
         p.textContent = text;
         appList.appendChild(p);
+    }
+
+    // The hidden packages are kept in this browser only. Storage can be blocked, and then they last for this page view.
+    function loadHidden() {
+        try {
+            const raw = window.localStorage.getItem(HIDDEN_KEY);
+            const list = raw ? JSON.parse(raw) : [];
+            return new Set(Array.isArray(list) ? list.filter(function (item) { return typeof item === 'string'; }) : []);
+        } catch (error) {
+            return new Set();
+        }
+    }
+
+    function saveHidden() {
+        try {
+            window.localStorage.setItem(HIDDEN_KEY, JSON.stringify(Array.from(hiddenApps)));
+        } catch (error) {
+            // The change still holds for this page view.
+        }
     }
 
     async function postJson(url, payload) {
@@ -167,6 +194,29 @@
         return button;
     }
 
+    // The square button next to Uninstall. A crossed-out eye hides the app; on a hidden app, which is
+    // shown greyed out while hidden apps are revealed, an open eye shows it again.
+    function makeVisibilityButton(app, isHidden) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'hide-btn';
+        button.innerHTML = isHidden ? EYE_SVG : EYE_OFF_SVG;
+        const label = (isHidden ? 'Show ' : 'Hide ') + app.name;
+        button.setAttribute('aria-label', label);
+        button.setAttribute('title', label);
+        button.addEventListener('click', function () {
+            if (isHidden) {
+                hiddenApps.delete(app.packageName);
+            } else {
+                hiddenApps.add(app.packageName);
+            }
+            saveHidden();
+            renderApps(filterApps());
+            if (!isHidden) showMessage('success', 'Hid ' + app.name);
+        });
+        return button;
+    }
+
     // The app's icon, drawn at the left of its row (the style sheet moves it there). An app with no
     // icon, or an icon that fails to load, gets a plain square so the rows stay lined up.
     function makeIcon(app) {
@@ -189,14 +239,16 @@
         armedButton = null;
         clearTimeout(armTimer);
         if (apps.length === 0) {
-            setListText('No apps found', 'empty');
+            const allHidden = !showHidden && hiddenApps.size > 0 && allApps.length > 0;
+            setListText(allHidden ? 'No apps to show. Use the eye button by the search box to show hidden apps.' : 'No apps found', 'empty');
             return;
         }
         appList.className = 'app-list';
         appList.replaceChildren();
         apps.forEach(function (app) {
+            const isHidden = hiddenApps.has(app.packageName);
             const item = document.createElement('div');
-            item.className = 'app-item';
+            item.className = isHidden ? 'app-item app-hidden' : 'app-item';
 
             const info = document.createElement('div');
             info.className = 'app-info';
@@ -212,6 +264,7 @@
             if (packageOps) {
                 actions.appendChild(makeUninstallButton(app));
             }
+            actions.appendChild(makeVisibilityButton(app, isHidden));
 
             // The info block stays first in the markup; the icon is placed before it by the style sheet.
             item.append(info, actions, makeIcon(app));
@@ -261,11 +314,21 @@
         }
     }
 
+    // Hidden apps are left out unless the eye button beside the search box has revealed them.
     function filterApps() {
         const query = document.getElementById('searchBox').value.toLowerCase();
         return allApps.filter(function (app) {
+            if (!showHidden && hiddenApps.has(app.packageName)) return false;
             return app.name.toLowerCase().includes(query) || app.packageName.toLowerCase().includes(query);
         });
+    }
+
+    function drawRevealButton() {
+        const label = showHidden ? 'Hide the hidden apps again' : 'Show hidden apps';
+        revealBtn.classList.toggle('active', showHidden);
+        revealBtn.setAttribute('aria-pressed', showHidden ? 'true' : 'false');
+        revealBtn.setAttribute('aria-label', label);
+        revealBtn.setAttribute('title', label);
     }
 
     // ---- ESPHome box (CP8 of #38) -----------------------------------------------------------
@@ -383,6 +446,11 @@
     }
 
     document.getElementById('searchBox').addEventListener('input', function () { renderApps(filterApps()); });
+    revealBtn.addEventListener('click', function () {
+        showHidden = !showHidden;
+        drawRevealButton();
+        renderApps(filterApps());
+    });
     document.getElementById('uploadBtn').addEventListener('click', uploadApk);
     document.getElementById('logoutBtn').addEventListener('click', async function () {
         try {
@@ -392,6 +460,7 @@
         }
     });
 
+    drawRevealButton();
     setupEsphome();
     loadApps();
 })();
