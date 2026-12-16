@@ -12,7 +12,10 @@
 
 set -u
 
-PKG=com.tpn.displaylauncher
+# A debug build is installed as com.tpn.displaylauncher.debug, but its classes keep the namespace
+# com.tpn.displaylauncher, so an activity is started with its full class name.
+PKG=com.tpn.displaylauncher.debug
+MAIN=com.tpn.displaylauncher.MainActivity
 OUT=${SMOKE_OUT:-smoke-artifacts}/overlay
 UI="$OUT/ui.xml"
 failures=0
@@ -121,7 +124,7 @@ open_overlay() {
 # ---- Setup ----------------------------------------------------------------------------------
 
 adb wait-for-device
-adb shell am start -n "$PKG/.MainActivity" > /dev/null 2>&1 || true
+adb shell am start -n "$PKG/$MAIN" > /dev/null 2>&1 || true
 sleep 3
 
 expect_hidden "overlay is hidden at first"
@@ -225,7 +228,7 @@ shot overlay-closed
 # Down moves from the buttons to the first app in the list, and center launches it. If the
 # launch worked the overlay is gone. If it did not, the overlay stays open and this fails.
 
-adb shell am start -n "$PKG/.MainActivity" > /dev/null 2>&1 || true
+adb shell am start -n "$PKG/$MAIN" > /dev/null 2>&1 || true
 sleep 3
 if open_overlay; then
   key KEYCODE_DPAD_DOWN

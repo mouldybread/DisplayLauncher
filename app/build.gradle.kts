@@ -118,6 +118,14 @@ android {
     }
 
     buildTypes {
+        // A debug build is a different app (com.tpn.displaylauncher.debug), so it installs next to a
+        // release install and never hits a signature clash. Its versionName is the git describe name
+        // (0.3.4-12-gabc1234) and its versionCode rises with every commit since the tag, so each
+        // debug build installs over the one before it. The classes keep the namespace above, so an
+        // activity is started as com.tpn.displaylauncher.debug/com.tpn.displaylauncher.MainActivity.
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+        }
         getByName("release") {
             isMinifyEnabled = false
             proguardFiles(

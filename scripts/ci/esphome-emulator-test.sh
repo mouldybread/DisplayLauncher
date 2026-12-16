@@ -22,7 +22,8 @@
 
 set -u
 
-PKG=com.tpn.displaylauncher
+# A debug build is installed as com.tpn.displaylauncher.debug (see app/build.gradle.kts).
+PKG=com.tpn.displaylauncher.debug
 BASE=http://127.0.0.1:9091
 PORT=6053
 OUT=${SMOKE_OUT:-smoke-artifacts}
