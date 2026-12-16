@@ -24,7 +24,6 @@
     --bad-bg: #f8d7da;
     --bad-text: #721c24;
     --error-text: red;
-    --indicator: #28a745;
     --header-btn-bg: rgba(255, 255, 255, 0.2);
     --header-btn-border: rgba(255, 255, 255, 0.6);
     --header-btn-active-bg: rgba(0, 0, 0, 0.3);
@@ -58,7 +57,6 @@
     --bad-bg: #4a2226;
     --bad-text: #f8bcc1;
     --error-text: #ff8a80;
-    --indicator: #4caf50;
     --header-btn-bg: rgba(255, 255, 255, 0.12);
     --header-btn-border: rgba(255, 255, 255, 0.45);
     --header-btn-active-bg: rgba(0, 0, 0, 0.45);
@@ -91,7 +89,6 @@
         --bad-bg: #4a2226;
         --bad-text: #f8bcc1;
         --error-text: #ff8a80;
-        --indicator: #4caf50;
         --header-btn-bg: rgba(255, 255, 255, 0.12);
         --header-btn-border: rgba(255, 255, 255, 0.45);
         --header-btn-active-bg: rgba(0, 0, 0, 0.45);
@@ -120,7 +117,8 @@ body {
     color: var(--header-text);
     padding: 30px;
 }
-h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; gap: 12px; }
+/* The title is a normal text line with the logo inline, so the baseline of the header row is the baseline of the letters. */
+h1 { font-size: 28px; margin-bottom: 10px; }
 .subtitle { opacity: 0.9; font-size: 14px; }
 .content { padding: 30px; }
 .search-box {
@@ -235,23 +233,11 @@ h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; g
 }
 .message.success { background: var(--good-bg); color: var(--good-text); display: block; }
 .message.error { background: var(--bad-bg); color: var(--bad-text); display: block; }
-.status-indicator {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--indicator);
-    margin-right: 8px;
-    animation: pulse 2s infinite;
-}
-@keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.5; }
-}
 .hidden { display: none !important; }
 .empty { text-align: center; color: var(--text-muted); }
 .error-text { color: var(--error-text); }
-.header-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+/* Baseline alignment: the bottom of the letters of the buttons lines up with the bottom of the title. */
+.header-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .header-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .logout-btn, .theme-toggle {
     padding: 8px 16px;
@@ -324,15 +310,17 @@ h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; g
 .upload-section { margin-top: 20px; margin-bottom: 0; }
 /* The ESPHome button is darker while its box is open. */
 .theme-toggle.active { background: var(--header-btn-active-bg); }
-/* The logo is the Android banner tile: a light rounded square with the dark mark, on the gradient. */
-.logo { width: 1.6em; height: 1.6em; flex-shrink: 0; }
+/* The logo is the Android banner tile: a light rounded square with the dark mark, on the gradient. It sits in the
+   title line, lowered so its middle lines up with the middle of the capital letters. */
+.logo { width: 1.6em; height: 1.6em; margin-right: 12px; vertical-align: -0.42em; }
 .logo-tile { fill: var(--logo-tile); }
 .logo-glyph { fill: var(--logo-glyph); }
-h1 .status-indicator { margin: 0 0 0 4px; }
 /* Vector icons take the colour of the text around them. */
 .icon { width: 1.1em; height: 1.1em; flex-shrink: 0; fill: currentColor; }
 .icon .stroke { fill: none; stroke: currentColor; stroke-width: 2; }
 .logout-btn, .theme-toggle { display: inline-flex; align-items: center; gap: 8px; }
+/* The label of a button with an icon sets the baseline of the button. */
+.theme-toggle > span { align-self: baseline; }
 /* The app icon sits at the left of its row. It comes last in the markup, so order moves it first. */
 .app-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .app-icon { order: -1; width: 44px; height: 44px; margin-right: 14px; border-radius: 10px; flex-shrink: 0; object-fit: contain; }
