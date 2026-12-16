@@ -74,11 +74,11 @@ async function advance(ms) {
     now = end;
 }
 
-const server = { apps: [], appRequests: 0, mode: 'ok' };
+const server = { apps: [], appRequests: 0, mode: 'ok', remote: false };
 const reply = (body) => ({ ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) });
 
 async function fakeFetch(url) {
-    if (url === '/api/settings') return reply(JSON.stringify({ remotePackageOps: false }));
+    if (url === '/api/settings') return reply(JSON.stringify({ remotePackageOps: server.remote }));
     if (url === '/api/apps') {
         server.appRequests += 1;
         if (server.mode === 'down') throw new Error('network down');
@@ -103,6 +103,8 @@ const listed = () => elements.appList.children
     .filter((item) => item.className === 'app-item')
     .map((item) => item.children[0].children[1].textContent);
 const redraws = () => elements.appList.replaceCount;
+// The buttons of each row: Launch, and Uninstall while Remote install is on.
+const buttonCounts = () => elements.appList.children.map((item) => item.children[1].children.length);
 
 async function main() {
     server.apps = [ALPHA, BETA];
@@ -130,6 +132,18 @@ async function main() {
     const before = redraws();
     await advance(POLL_MS * 3);
     assert.strictEqual(redraws(), before, 'an unchanged list is not redrawn');
+
+    // Remote install is switched on the device, not on the page. The page follows it by itself.
+    assert.strictEqual(elements.uploadSection.hiddenClass, true, 'Install APK is hidden while Remote install is off');
+    assert.deepStrictEqual(buttonCounts(), [1, 1], 'no Uninstall buttons while Remote install is off');
+    server.remote = true;
+    await advance(POLL_MS);
+    assert.strictEqual(elements.uploadSection.hiddenClass, false, 'Install APK shows when Remote install is turned on, without a reload');
+    assert.deepStrictEqual(buttonCounts(), [2, 2], 'Uninstall buttons show when Remote install is turned on, without a reload');
+    server.remote = false;
+    await advance(POLL_MS);
+    assert.strictEqual(elements.uploadSection.hiddenClass, true, 'Install APK hides when Remote install is turned off');
+    assert.deepStrictEqual(buttonCounts(), [1, 1], 'Uninstall buttons go away when Remote install is turned off');
 
     server.mode = 'down';
     await advance(POLL_MS);

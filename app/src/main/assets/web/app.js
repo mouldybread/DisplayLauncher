@@ -2,6 +2,8 @@
 (function () {
     // How often the open page re-reads the app list, so installs and removals show up without a reload.
     const APP_POLL_MS = 5000;
+    // How long the first press of Uninstall waits for the second.
+    const UNINSTALL_ARM_MS = 3000;
 
     let allApps = [];
     let lastAppsJson = '';
@@ -9,6 +11,8 @@
     let healthCheckInterval;
     let appPollInterval;
     let messageTimer;
+    let armedButton = null;
+    let armTimer;
 
     const appList = document.getElementById('appList');
 
@@ -49,6 +53,24 @@
         document.getElementById('uploadSection').classList.toggle('hidden', !packageOps);
     }
 
+    // Reads Remote install again, because it is changed on the device while this page is open. Shows or
+    // hides the Install APK box at once and says whether the setting changed, so the list can be drawn
+    // again with or without its Uninstall buttons. A failed read leaves things as they are.
+    async function refreshSettings() {
+        try {
+            const response = await dlFetch('/api/settings');
+            if (!response.ok) return false;
+            const settings = await response.json();
+            const enabled = settings.remotePackageOps === true;
+            if (enabled === packageOps) return false;
+            packageOps = enabled;
+            document.getElementById('uploadSection').classList.toggle('hidden', !packageOps);
+            return true;
+        } catch (error) {
+            return false;
+        }
+    }
+
     async function loadApps() {
         try {
             await loadSettings();
@@ -65,19 +87,25 @@
         }
     }
 
-    // Re-reads the list and redraws it only when it changed. A failed read leaves the list as it is.
+    // Re-reads the setting and the list, and redraws only when one of them changed. A failed read
+    // leaves the list as it is.
     async function refreshApps() {
+        const settingsChanged = await refreshSettings();
+        let listChanged = false;
         try {
             const response = await dlFetch('/api/apps');
-            if (!response.ok) return;
-            const text = await response.text();
-            if (text === lastAppsJson) return;
-            allApps = JSON.parse(text);
-            lastAppsJson = text;
-            renderApps(filterApps());
+            if (response.ok) {
+                const text = await response.text();
+                if (text !== lastAppsJson) {
+                    allApps = JSON.parse(text);
+                    lastAppsJson = text;
+                    listChanged = true;
+                }
+            }
         } catch (error) {
             // Keep showing the last list.
         }
+        if (settingsChanged || listChanged) renderApps(filterApps());
     }
 
     function startAppPolling() {
@@ -111,6 +139,34 @@
         return button;
     }
 
+    // Puts an armed Uninstall button back to its normal look.
+    function disarmUninstall() {
+        clearTimeout(armTimer);
+        if (armedButton) {
+            armedButton.textContent = 'Uninstall';
+            armedButton.classList.remove('armed');
+        }
+        armedButton = null;
+    }
+
+    // The first press arms the button, the second press within three seconds starts the uninstall.
+    // The device still shows its own confirmation dialog, which someone has to accept there.
+    function makeUninstallButton(app) {
+        const button = makeButton('uninstall-btn', 'Uninstall', function () {
+            if (armedButton !== button) {
+                disarmUninstall();
+                armedButton = button;
+                button.textContent = 'Press again to confirm';
+                button.classList.add('armed');
+                armTimer = setTimeout(disarmUninstall, UNINSTALL_ARM_MS);
+                return;
+            }
+            disarmUninstall();
+            uninstallApp(app);
+        });
+        return button;
+    }
+
     // The app's icon, drawn at the left of its row (the style sheet moves it there). An app with no
     // icon, or an icon that fails to load, gets a plain square so the rows stay lined up.
     function makeIcon(app) {
@@ -130,6 +186,8 @@
     }
 
     function renderApps(apps) {
+        armedButton = null;
+        clearTimeout(armTimer);
         if (apps.length === 0) {
             setListText('No apps found', 'empty');
             return;
@@ -152,7 +210,7 @@
             actions.className = 'app-actions';
             actions.appendChild(makeButton('launch-btn', 'Launch', function () { launchApp(app); }));
             if (packageOps) {
-                actions.appendChild(makeButton('uninstall-btn', 'Uninstall', function () { uninstallApp(app); }));
+                actions.appendChild(makeUninstallButton(app));
             }
 
             // The info block stays first in the markup; the icon is placed before it by the style sheet.
@@ -171,7 +229,6 @@
     }
 
     async function uninstallApp(app) {
-        if (!confirm('Uninstall ' + app.name + '?')) return;
         try {
             const result = await postJson('/api/uninstall', { packageName: app.packageName });
             showMessage(result.success ? 'success' : 'error', result.message);

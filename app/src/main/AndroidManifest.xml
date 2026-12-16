@@ -35,6 +35,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
+        android:banner="@drawable/banner"
         android:label="Display Launcher"
         tools:targetApi="31">
 
