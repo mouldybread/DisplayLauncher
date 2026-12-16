@@ -14,7 +14,10 @@
 # Display Launcher
 </div>
 
-<img align="right" width="420" src="docs/images/web-panel.png" alt="The Display Launcher web control panel showing a list of installed apps with Launch buttons">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/web-panel-dark.png">
+  <img align="right" width="420" src="docs/images/web-panel-light.png" alt="The Display Launcher web control panel showing a list of installed apps with Launch buttons">
+</picture>
 A headless Android launcher designed for digital signage, kiosks, and remote displays. Controls application execution via a local HTTP API or browser-based control panel.
 
 ### Features
