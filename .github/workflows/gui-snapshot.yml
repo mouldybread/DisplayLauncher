@@ -1,0 +1,59 @@
+name: GUI snapshot
+
+# Draws the web control panel in dark mode with example apps (scripts/ci/gui-snapshot.js) and
+# commits docs/images/web-panel.png to the branch the run is started on. Start it by hand: Actions,
+# GUI snapshot, Run workflow, then pick the branch. Nothing else triggers it. No secrets are used;
+# the commit is made with the run's own token. If the picture did not change, nothing is committed.
+#
+# A protected branch refuses the push. Run it on a feature branch and merge that, or allow the
+# GitHub Actions bot to push to the branch. A commit made with this token does not start other
+# workflows, so a pull request needs a push or a ready-for-review event to run its checks again.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot:
+    name: Draw and commit the control panel
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The only job with write access, and only to commit the one picture.
+    permissions:
+      contents: write
+    steps:
+      # The credentials stay in the checkout because the last step pushes.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # Playwright is installed for this run only. The version is pinned here and in the script header.
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.66.0
+          npx playwright install --with-deps chromium
+
+      - name: Draw the control panel
+        run: node scripts/ci/gui-snapshot.js
+
+      - name: Upload the picture
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: web-panel
+          path: docs/images/web-panel.png
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Commit the picture
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/images/web-panel.png
+          if git diff --cached --quiet; then
+            echo "The picture did not change. Nothing to commit."
+            exit 0
+          fi
+          git commit -m "docs: update the web control panel picture"
+          git push
