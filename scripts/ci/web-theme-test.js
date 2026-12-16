@@ -28,24 +28,39 @@ function check(label, fn) {
 
 // ---- theme.js against a fake page ---------------------------------------------------------
 
+// A bare element: enough for the button's label and its vector icon, which theme.js builds.
+function makeNode() {
+    return {
+        textContent: '',
+        attrs: {},
+        children: [],
+        setAttribute(name, value) { this.attrs[name] = value; },
+        appendChild(child) { this.children.push(child); return child; },
+    };
+}
+
 function loadTheme({ saved, storageBroken = false, readyState = 'complete', withButton = true }) {
     const attrs = {};
     const store = saved === undefined ? {} : { 'dl-theme': saved };
     const listeners = {};
-    const button = {
-        textContent: '',
-        attrs: {},
+    const button = Object.assign(makeNode(), {
         listeners: {},
-        setAttribute(name, value) { this.attrs[name] = value; },
+        // The button text is its children's text, as in a real page.
+        replaceChildren(...children) {
+            this.children = children;
+            this.textContent = children.map((child) => child.textContent || '').join('');
+        },
         addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
         click() { (this.listeners.click || []).forEach((fn) => fn()); },
-    };
+    });
     const document = {
         readyState,
         documentElement: {
             setAttribute(name, value) { attrs[name] = value; },
             removeAttribute(name) { delete attrs[name]; },
         },
+        createElement: () => makeNode(),
+        createElementNS: () => makeNode(),
         getElementById: (id) => (id === 'themeToggle' && withButton ? button : null),
         addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     };
@@ -95,6 +110,13 @@ check('the button cycles auto, light, dark, auto and stores each choice', () => 
     assert.strictEqual(page.attrs['data-theme'], undefined);
     assert.ok(!('dl-theme' in page.store), 'auto should remove the saved choice');
     assert.ok(page.button.attrs['aria-label'].startsWith('Theme: auto'));
+});
+
+check('the button shows a vector icon before its label', () => {
+    const page = loadTheme({});
+    assert.strictEqual(page.button.children.length, 2);
+    assert.strictEqual(page.button.children[0].attrs.class, 'icon');
+    assert.ok(page.button.children[0].children.length > 0, 'the icon has shapes');
 });
 
 check('the button continues from the saved theme', () => {

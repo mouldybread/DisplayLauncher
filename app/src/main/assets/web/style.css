@@ -28,6 +28,8 @@
     --header-btn-bg: rgba(255, 255, 255, 0.2);
     --header-btn-border: rgba(255, 255, 255, 0.6);
     --header-btn-active-bg: rgba(0, 0, 0, 0.3);
+    --logo-tile: #f5f1e8;
+    --logo-glyph: #101418;
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] {
@@ -60,6 +62,8 @@
     --header-btn-bg: rgba(255, 255, 255, 0.12);
     --header-btn-border: rgba(255, 255, 255, 0.45);
     --header-btn-active-bg: rgba(0, 0, 0, 0.45);
+    --logo-tile: #f5f1e8;
+    --logo-glyph: #101418;
 }
 @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]):not([data-theme="dark"]) {
@@ -91,6 +95,8 @@
         --header-btn-bg: rgba(255, 255, 255, 0.12);
         --header-btn-border: rgba(255, 255, 255, 0.45);
         --header-btn-active-bg: rgba(0, 0, 0, 0.45);
+        --logo-tile: #f5f1e8;
+        --logo-glyph: #101418;
     }
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -114,7 +120,7 @@ body {
     color: var(--header-text);
     padding: 30px;
 }
-h1 { font-size: 28px; margin-bottom: 10px; }
+h1 { font-size: 28px; margin-bottom: 10px; display: flex; align-items: center; gap: 12px; }
 .subtitle { opacity: 0.9; font-size: 14px; }
 .content { padding: 30px; }
 .search-box {
@@ -144,6 +150,9 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     font-size: 18px;
     margin-bottom: 12px;
     color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 .file-input {
     display: block;
@@ -216,6 +225,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     background: var(--danger-hover);
     transform: translateY(-2px);
 }
+.uninstall-btn.armed { background: var(--danger-hover); box-shadow: 0 0 0 3px var(--accent-shadow-strong); }
 .loading { text-align: center; padding: 40px; color: var(--text-muted); }
 .message {
     padding: 12px;
@@ -314,3 +324,12 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 .upload-section { margin-top: 20px; margin-bottom: 0; }
 /* The ESPHome button is darker while its box is open. */
 .theme-toggle.active { background: var(--header-btn-active-bg); }
+/* The logo is the Android banner tile: a light rounded square with the dark mark, on the gradient. */
+.logo { width: 1.6em; height: 1.6em; flex-shrink: 0; }
+.logo-tile { fill: var(--logo-tile); }
+.logo-glyph { fill: var(--logo-glyph); }
+h1 .status-indicator { margin: 0 0 0 4px; }
+/* Vector icons take the colour of the text around them. */
+.icon { width: 1.1em; height: 1.1em; flex-shrink: 0; fill: currentColor; }
+.icon .stroke { fill: none; stroke: currentColor; stroke-width: 2; }
+.logout-btn, .theme-toggle { display: inline-flex; align-items: center; gap: 8px; }

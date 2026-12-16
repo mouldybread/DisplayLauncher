@@ -1,4 +1,19 @@
+<div align="center">
+
+[![GitHub stars](https://img.shields.io/github/stars/mouldybread/DisplayLauncher?style=for-the-badge)](https://github.com/mouldybread/DisplayLauncher)
+[![GitHub release](https://img.shields.io/github/v/release/mouldybread/DisplayLauncher?style=for-the-badge)](https://github.com/mouldybread/DisplayLauncher/releases)
+[![GitHub All Releases](https://img.shields.io/github/downloads/mouldybread/DisplayLauncher/total?style=for-the-badge)](https://github.com/mouldybread/DisplayLauncher/releases)
+[![GitHub license](https://img.shields.io/github/license/mouldybread/DisplayLauncher?style=for-the-badge)](https://github.com/mouldybread/DisplayLauncher/blob/master/LICENSE)
+[![GitHub issues](https://img.shields.io/github/issues/mouldybread/DisplayLauncher?style=for-the-badge)](https://github.com/mouldybread/DisplayLauncher/issues)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <img src="docs/images/logo-light.svg" alt="Display Launcher logo" height="200">
+</picture>
+
 # Display Launcher
+</div>
+
 <img align="right" width="420" src="gui.png" alt="The Display Launcher web control panel showing a list of installed apps with Launch buttons">
 A headless Android launcher designed for digital signage, kiosks, and remote displays. Controls application execution via a local HTTP API or browser-based control panel.
 
