@@ -33,26 +33,26 @@
             </div>
 
             <section id="esphomeBox" class="esphome-box hidden" aria-label="ESPHome">
-                <h2>ESPHome</h2>
-                <dl class="esphome-facts">
-                    <dt>Status</dt>
-                    <dd id="esphomeState">Loading...</dd>
-                    <dt>Device name</dt>
-                    <dd id="esphomeName">-</dd>
-                    <dt>Port</dt>
-                    <dd id="esphomePort">-</dd>
-                    <dt>Connected clients</dt>
-                    <dd id="esphomeClients">-</dd>
-                </dl>
-                <div class="esphome-actions">
+                <div class="esphome-head">
+                    <h2>ESPHome</h2>
                     <button type="button" id="esphomeToggle" class="launch-btn">Turn on</button>
                 </div>
-                <p class="hint">Encryption key to enter in Home Assistant</p>
-                <code id="esphomeKey" class="esphome-key">Hidden</code>
-                <div class="esphome-actions">
-                    <button type="button" id="esphomeShow" class="launch-btn">Show</button>
-                    <button type="button" id="esphomeCopy" class="launch-btn">Copy</button>
-                    <button type="button" id="esphomeRegen" class="uninstall-btn">Regenerate key</button>
+                <dl class="esphome-facts">
+                    <div><dt>Status</dt><dd id="esphomeState">Loading...</dd></div>
+                    <div><dt>Device name</dt><dd id="esphomeName">-</dd></div>
+                    <div><dt>Port</dt><dd id="esphomePort">-</dd></div>
+                    <div><dt>Connected clients</dt><dd id="esphomeClients">-</dd></div>
+                </dl>
+                <div class="esphome-keyrow">
+                    <div class="esphome-keybox">
+                        <p class="hint">Encryption key to enter in Home Assistant</p>
+                        <code id="esphomeKey" class="esphome-key">Hidden</code>
+                    </div>
+                    <div class="esphome-actions">
+                        <button type="button" id="esphomeShow" class="launch-btn">Show</button>
+                        <button type="button" id="esphomeCopy" class="launch-btn">Copy</button>
+                        <button type="button" id="esphomeRegen" class="uninstall-btn">Regenerate key</button>
+                    </div>
                 </div>
                 <div id="esphomeMessage" class="message" role="status"></div>
             </section>

@@ -255,36 +255,51 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 .hint { font-size: 13px; color: var(--text-muted); }
 .esphome-box {
     margin-top: 20px;
-    padding: 20px;
+    padding: 16px 20px;
     background: var(--surface);
     border-radius: 8px;
     border: 1px solid var(--border);
 }
+/* The title and the on/off switch share the first line. */
+.esphome-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+}
 .esphome-box h2 {
     font-size: 18px;
-    margin-bottom: 12px;
     color: var(--text);
 }
-.esphome-box .message { margin-bottom: 0; }
+.esphome-box .launch-btn, .esphome-box .uninstall-btn { padding: 8px 16px; }
+/* The four facts sit side by side and wrap on a narrow screen. */
 .esphome-facts {
     display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 6px 16px;
-    margin-bottom: 8px;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px 16px;
+    margin-bottom: 16px;
     font-size: 14px;
 }
-.esphome-facts dt { color: var(--text-muted); }
+.esphome-facts dt { font-size: 12px; color: var(--text-muted); margin-bottom: 2px; }
 .esphome-facts dd { color: var(--text); overflow-wrap: anywhere; }
+/* The key and its three buttons share a line, and the buttons wrap under the key on a narrow screen. */
+.esphome-keyrow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px 12px;
+}
+.esphome-keybox { flex: 1 1 260px; min-width: 0; }
 .esphome-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 12px 0;
 }
 .esphome-key {
     display: block;
     margin-top: 6px;
-    padding: 10px 12px;
+    padding: 8px 12px;
     background: var(--input-bg);
     color: var(--input-text);
     border: 1px solid var(--border);
@@ -293,6 +308,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     font-size: 14px;
     overflow-wrap: anywhere;
 }
+#esphomeMessage { margin: 12px 0 0; }
 .launch-btn:disabled, .uninstall-btn:disabled {
     opacity: 0.6;
     cursor: default;
