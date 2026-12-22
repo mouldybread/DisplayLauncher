@@ -109,8 +109,16 @@ class NextIntent(private val clock: () -> Long, private val ttlMs: Long = DEFAUL
 class LauncherBackend(
     private val actions: LauncherActions,
     private val remoteInstall: () -> Boolean,
-    private val nextIntent: NextIntent = NextIntent({ System.currentTimeMillis() })
+    private val nextIntent: NextIntent
 ) : EntityBackend {
+    /**
+     * The way the service makes one: `LauncherBackend(actions) { remoteInstallSetting }`. A trailing
+     * lambda goes to the last parameter, so the next intent is not a default parameter of the
+     * primary constructor; this one makes it.
+     */
+    constructor(actions: LauncherActions, remoteInstall: () -> Boolean) :
+        this(actions, remoteInstall, NextIntent({ System.currentTimeMillis() }))
+
     override fun apps(): List<AppInfo> = actions.getInstalledApps()
     override fun remoteInstallEnabled(): Boolean = remoteInstall()
 
