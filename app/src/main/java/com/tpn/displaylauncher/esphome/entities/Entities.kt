@@ -1,18 +1,26 @@
 package com.tpn.displaylauncher.esphome.entities
 
+import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.tpn.displaylauncher.ActionResult
+import com.tpn.displaylauncher.ApiRequests
 import com.tpn.displaylauncher.AppInfo
+import com.tpn.displaylauncher.IntentPolicy
 import com.tpn.displaylauncher.LauncherActions
+import com.tpn.displaylauncher.ParseResult
 import com.tpn.displaylauncher.esphome.protocol.BinarySensorStateResponse
 import com.tpn.displaylauncher.esphome.protocol.EntityCategory
 import com.tpn.displaylauncher.esphome.protocol.EntityCommand
 import com.tpn.displaylauncher.esphome.protocol.EntityHeader
 import com.tpn.displaylauncher.esphome.protocol.ListEntitiesBinarySensorResponse
 import com.tpn.displaylauncher.esphome.protocol.ListEntitiesSelectResponse
+import com.tpn.displaylauncher.esphome.protocol.ListEntitiesTextResponse
 import com.tpn.displaylauncher.esphome.protocol.MAX_TEXT_VALUE_BYTES
 import com.tpn.displaylauncher.esphome.protocol.Message
 import com.tpn.displaylauncher.esphome.protocol.SelectCommandRequest
 import com.tpn.displaylauncher.esphome.protocol.SelectStateResponse
+import com.tpn.displaylauncher.esphome.protocol.TextCommandRequest
+import com.tpn.displaylauncher.esphome.protocol.TextStateResponse
 
 /**
  * What the entities read and do. It has no Android types, so the server and its tests run on the
@@ -30,17 +38,112 @@ interface EntityBackend {
     /** The Remote install setting, as `GET /api/settings` reports it (remotePackageOps). Cheap; read about once a second. */
     fun remoteInstallEnabled(): Boolean
 
-    /** Launches an app, as `POST /api/launch` does. */
+    /** Launches an app, as `POST /api/launch` does. With a next launch intent set, as `POST /api/launch-intent` does. */
     fun launch(packageName: String): ActionResult
+
+    /** True when [setNextIntent] works. A backend that cannot hold an intent has no text entity. */
+    val supportsNextIntent: Boolean get() = false
+
+    /**
+     * Sets the intent the next [launch] carries, or clears it for blank text. Returns false, and keeps
+     * what was set before, when the text is not a valid intent.
+     */
+    fun setNextIntent(text: String): Boolean = false
+}
+
+/**
+ * The intent the next launch carries (docs/design/esphome-next-intent.md). The text is the body of
+ * `POST /api/launch-intent` without `packageName`, for example
+ * `{"action":"android.intent.action.VIEW","data":"https://example.com"}`. It is used once: [take]
+ * clears it, and it expires after [ttlMs] so a forgotten intent cannot reach a later launch.
+ */
+class NextIntent(private val clock: () -> Long, private val ttlMs: Long = DEFAULT_TTL_MS) {
+    private var text: String? = null
+    private var setAtMs = 0L
+
+    /** Blank text clears. Text that is not a valid intent is refused and the earlier one stays. */
+    @Synchronized
+    fun set(value: String): Boolean {
+        if (value.isBlank()) {
+            text = null
+            return true
+        }
+        if (!isValid(value)) return false
+        text = value
+        setAtMs = clock()
+        return true
+    }
+
+    /** The intent, which is cleared by this call, or null when there is none or it has expired. */
+    @Synchronized
+    fun take(): String? {
+        val value = text ?: return null
+        text = null
+        return if (clock() - setAtMs <= ttlMs) value else null
+    }
+
+    companion object {
+        const val DEFAULT_TTL_MS = 60_000L
+        private const val PLACEHOLDER_PACKAGE = "placeholder.package"
+        private val gson = Gson()
+
+        /** The text as a request body for [package], or null when it is not a JSON object. A packageName in the text is replaced. */
+        fun withPackage(value: String, packageName: String): String? {
+            val json = try {
+                gson.fromJson(value, JsonObject::class.java)
+            } catch (e: Exception) {
+                null
+            } ?: return null
+            json.addProperty("packageName", packageName)
+            return json.toString()
+        }
+
+        /** The same checks as the HTTP route, so the two cannot drift. */
+        fun isValid(value: String): Boolean {
+            val body = withPackage(value, PLACEHOLDER_PACKAGE) ?: return false
+            return ApiRequests.launchIntent(body) is ParseResult.Ok
+        }
+    }
 }
 
 class LauncherBackend(
     private val actions: LauncherActions,
-    private val remoteInstall: () -> Boolean
+    private val remoteInstall: () -> Boolean,
+    private val nextIntent: NextIntent
 ) : EntityBackend {
+    /**
+     * The way the service makes one: `LauncherBackend(actions) { remoteInstallSetting }`. A trailing
+     * lambda goes to the last parameter, so the next intent is not a default parameter of the
+     * primary constructor; this one makes it.
+     */
+    constructor(actions: LauncherActions, remoteInstall: () -> Boolean) :
+        this(actions, remoteInstall, NextIntent({ System.currentTimeMillis() }))
+
     override fun apps(): List<AppInfo> = actions.getInstalledApps()
     override fun remoteInstallEnabled(): Boolean = remoteInstall()
-    override fun launch(packageName: String): ActionResult = actions.launchApp(packageName)
+
+    override val supportsNextIntent: Boolean get() = true
+    override fun setNextIntent(text: String): Boolean = nextIntent.set(text)
+
+    /**
+     * Without a next intent this is `POST /api/launch`. With one it is `POST /api/launch-intent` for
+     * [packageName]: the package of the launch always wins over one in the text, and an intent that
+     * is a package operation is refused while Remote install is off, as the HTTP route does.
+     */
+    override fun launch(packageName: String): ActionResult {
+        val pending = nextIntent.take() ?: return actions.launchApp(packageName)
+        val body = NextIntent.withPackage(pending, packageName) ?: return ActionResult.Failed
+        val request = when (val parsed = ApiRequests.launchIntent(body)) {
+            is ParseResult.Invalid -> return ActionResult.Failed
+            is ParseResult.Ok -> parsed.value
+        }
+        if (!remoteInstall() &&
+            IntentPolicy.isPackageOperation(request.packageName, request.action, actions.installerPackages())
+        ) {
+            return ActionResult.Failed
+        }
+        return actions.launchAppWithIntent(request.packageName, request.action, request.data, request.extras)
+    }
 }
 
 /**
@@ -67,6 +170,7 @@ object EntityKeys {
 object EntityObjectIds {
     const val LAUNCH_APP = "launch_app"
     const val REMOTE_INSTALL = "remote_install"
+    const val NEXT_INTENT = "next_intent"
 }
 
 /** What a command did. The log gets this and nothing else about it. */
@@ -122,6 +226,27 @@ class SelectEntity(
             ActionResult.NotFound -> CommandOutcome.NOT_FOUND
             ActionResult.Failed -> CommandOutcome.FAILED
         }
+    }
+}
+
+/**
+ * The Next launch intent text. A value is handed to [set], which says whether it was accepted; a
+ * refused value has no effect. Like the select it has no state: it is always sent with
+ * `missing_state` set, so the intent, which can carry a URL with a secret, is never reported back
+ * to Home Assistant and never reaches its history.
+ */
+class TextEntity(
+    objectId: String,
+    name: String,
+    private val set: (String) -> Boolean
+) : Entity(objectId, name, EntityCategory.NONE) {
+    override fun info(): Message = ListEntitiesTextResponse(header())
+
+    override fun state(): Message = TextStateResponse(key, "", missingState = true)
+
+    override fun command(message: EntityCommand): CommandOutcome {
+        if (message !is TextCommandRequest || message.key != key) return CommandOutcome.IGNORED
+        return if (set(message.state)) CommandOutcome.DONE else CommandOutcome.IGNORED
     }
 }
 
@@ -195,6 +320,9 @@ class EntityCatalog(private val backend: EntityBackend) {
                 backend.remoteInstallEnabled()
             }
         )
+        if (backend.supportsNextIntent) {
+            entities.add(TextEntity(EntityObjectIds.NEXT_INTENT, "Next launch intent") { backend.setNextIntent(it) })
+        }
         return Built(entities, apps.cut, AppListDigest.of(apps))
     }
 }
