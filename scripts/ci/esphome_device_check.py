@@ -16,9 +16,10 @@ list, because the device decides it.
 MODE "full" (the default) connects the way Home Assistant does, then checks:
   - the API version, and the device info (name, a locally administered MAC address, version,
     model and manufacturer);
-  - the entities: Remote install is there and has the setting's state, and nothing else is there
-    except the Launch app select (the device may have no launchable app, and then there is no
-    select), and the service launch_app with one text argument;
+  - the entities: Remote install is there and has the setting's state, the Next launch intent text
+    is there (a text entity with a limit of 255), and nothing else is there except the Launch app
+    select (the device may have no launchable app, and then there is no select), and the service
+    launch_app with one text argument;
   - the service call, which the script makes with PACKAGE;
   - then it prints the line READY, and holds the connection open for HOLD_SECONDS so that the
     caller can read the connected client count from the app. Finally it connects with a key that
@@ -56,7 +57,8 @@ from esphome_client import (
 HOLD_SECONDS = 20
 MODES = ("full", "connect", "refused")
 MAC_PATTERN = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
-ALLOWED_ENTITIES = {"launch_app", "remote_install"}
+ALLOWED_ENTITIES = {"launch_app", "remote_install", "next_intent"}
+NEXT_INTENT_MAX_LENGTH = 255
 
 
 def make_client(port: int, name: str, noise_psk: str) -> APIClient:
@@ -122,6 +124,16 @@ async def check_entities(client: APIClient, remote_install: bool, package: str) 
     if "launch_app" in by_id:
         check(type(by_id["launch_app"]).__name__ == "SelectInfo", "launch_app is not a select")
         check(len(list(by_id["launch_app"].options)) > 0, "the Launch app select has no options")
+
+    # The text entity of the next launch intent. Its limit is read back from the list message, which
+    # checks the field numbers of the text list message against what the real client reads.
+    check("next_intent" in by_id, f"next_intent is missing, got {sorted(by_id)}")
+    text = by_id["next_intent"]
+    check(type(text).__name__ == "TextInfo", f"next_intent is a {type(text).__name__}")
+    check(
+        text.max_length == NEXT_INTENT_MAX_LENGTH,
+        f"the Next launch intent text allows {text.max_length} characters, expected {NEXT_INTENT_MAX_LENGTH}",
+    )
 
     services = list(services)
     check(
