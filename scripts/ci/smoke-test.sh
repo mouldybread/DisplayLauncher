@@ -123,12 +123,14 @@ http POST /api/launch -H "X-Access-Code: $CODE" -H 'Content-Type: application/js
 expect "launch with the code (documented request shape)" 200
 check "launch response has a success field" jq -e 'has("success")' "$OUT/body.txt" > /dev/null
 
-# Background launch check (docs/design/background-launch.md). With Settings covering the launcher,
-# the debug build is not the default home app and does not hold Display over other apps, so from
-# API 29 a launch is reported as probably blocked. API 28 has no limit.
+# Background launch check (docs/design/background-launch.md). Home sends the launcher to the
+# background (TV Settings would not: it is a side panel and the launcher stays visible). The debug
+# build is not the default home app, and Display over other apps is denied in case install -g
+# granted it, so from API 29 a launch is reported as probably blocked. API 28 has no limit.
 API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
-adb shell am start -W -a android.settings.SETTINGS > /dev/null 2>&1 || true
-sleep 2
+adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW deny > /dev/null 2>&1 || true
+adb shell input keyevent KEYCODE_HOME
+sleep 3
 http POST /api/launch -H "X-Access-Code: $CODE" -H 'Content-Type: application/json' \
   -d "{\"packageName\":\"$PKG\"}"
 if [ "$API" -ge 29 ]; then

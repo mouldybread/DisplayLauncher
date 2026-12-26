@@ -29,7 +29,7 @@ Seen on the maintainer's devices: the Android 14 Chromecast with Google TV launc
 
 - `BackgroundLaunchTest` covers the table above.
 - `LauncherWebServerTest`, `EntitiesTest` and `ServicesTest` cover the new result.
-- The emulator smoke test opens Settings over the launcher and expects `409` on API 29 and 34 and `200` on API 28.
+- The emulator smoke test presses Home, denies Display over other apps, and expects `409` on API 29 and 34 and `200` on API 28. Opening TV Settings does not work for this: it is a side panel, so the launcher stays visible and Android allows the start.
 
 ## Not tested
 

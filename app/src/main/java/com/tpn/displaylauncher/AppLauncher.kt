@@ -34,6 +34,8 @@ class AppLauncher(val context: Context) : LauncherActions {
         // An adaptive icon has layers 108 dp wide, and a launcher shows the middle 72 dp through its mask.
         const val ADAPTIVE_LAYER_DP = 108f
         const val ADAPTIVE_VISIBLE_DP = 72f
+
+        val LAUNCHER_CATEGORIES = listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)
     }
 
     // PNG bytes by package and install time, so an updated app gets a fresh icon.
@@ -45,12 +47,11 @@ class AppLauncher(val context: Context) : LauncherActions {
     override fun getInstalledApps(): List<AppInfo> {
         val packageManager = context.packageManager
 
-        // Query for apps that have a launcher activity (includes user-installed + system launchable apps)
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
+        // Apps with a launcher activity: the phone category and the Android TV one. Many TV apps,
+        // Android TV Settings among them, declare only LEANBACK_LAUNCHER.
+        val resolveInfos = LAUNCHER_CATEGORIES.flatMap { category ->
+            packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0)
         }
-
-        val resolveInfos = packageManager.queryIntentActivities(mainIntent, 0)
 
         return resolveInfos
             .mapNotNull { resolveInfo ->
@@ -114,7 +115,7 @@ class AppLauncher(val context: Context) : LauncherActions {
 
     override fun launchApp(packageName: String): ActionResult {
         return try {
-            val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+            val intent = launchIntentFor(packageName)
             if (intent == null) {
                 ActionResult.NotFound
             } else {
@@ -143,12 +144,12 @@ class AppLauncher(val context: Context) : LauncherActions {
             val packageManager = context.packageManager
             val uri = data?.takeIf { it.isNotEmpty() }
             val intent: Intent? = if (action == null) {
-                packageManager.getLaunchIntentForPackage(packageName)
+                launchIntentFor(packageName)
             } else if (uri != null) {
                 Intent(action).setData(uri.toUri()).setPackage(packageName)
             } else if (action == Intent.ACTION_MAIN) {
                 // MAIN without data targets the launcher activity directly
-                packageManager.getLaunchIntentForPackage(packageName)
+                launchIntentFor(packageName)
             } else {
                 Intent(action).setPackage(packageName)
             }
@@ -168,6 +169,15 @@ class AppLauncher(val context: Context) : LauncherActions {
             Log.e(TAG, "Failed to launch with intent (${e.javaClass.simpleName})")
             ActionResult.Failed
         }
+    }
+
+    /**
+     * The app's launcher entry, or its Android TV one when it has no phone launcher activity. The
+     * phone entry comes first, so an app that has both opens as it did before.
+     */
+    private fun launchIntentFor(packageName: String): Intent? {
+        val pm = context.packageManager
+        return pm.getLaunchIntentForPackage(packageName) ?: pm.getLeanbackLaunchIntentForPackage(packageName)
     }
 
     /** Starts [intent] and answers [started], or [ActionResult.ProbablyBlocked] when Android probably dropped it. */

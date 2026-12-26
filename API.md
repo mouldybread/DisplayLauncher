@@ -140,7 +140,7 @@ Returns the device settings the web interface needs.
 
 ### GET /api/apps
 
-Get a list of all installed launchable applications.
+Get a list of all installed launchable applications: apps with a launcher activity, including Android TV apps that only declare the TV launcher category (`LEANBACK_LAUNCHER`). A launch opens the app's launcher activity, or its TV one when it has no other.
 
 **Request:**
 
