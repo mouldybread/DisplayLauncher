@@ -38,7 +38,7 @@ A headless Android launcher designed for digital signage, kiosks, and remote dis
 
 - Android 9 (API 28) or higher.
 - Set Display Launcher as the default home app. On Android 9 to 11, also allow **Display over other apps** for it, or remote launches can be blocked. See [Background launches](./API.md#background-launches).
-- On Android 9 or 10, either grant the app device admin, or run `adb shell appops set com.tpn.displaylauncher SYSTEM_ALERT_WINDOW allow` from a computer.
+- On Android 9 or 10, if the Settings toggle is missing, run `adb shell appops set com.tpn.displaylauncher SYSTEM_ALERT_WINDOW allow` from a computer.
 - Android 14+ recommended for full foreground service type compliance.
 
 ### Setup Procedure
