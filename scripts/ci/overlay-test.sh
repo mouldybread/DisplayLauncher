@@ -114,6 +114,10 @@ open_overlay() {
     sleep 2
     if dump_ui && shows_title; then
       opened=1
+      # Presses from a slow attempt can land after the overlay opened and move the selection
+      # into the app list. Up from the list ends on the first button, Set Default.
+      adb shell input keyevent $(printf 'KEYCODE_DPAD_UP %.0s' $(seq 1 20))
+      sleep 1
       return 0
     fi
     log "overlay not open after attempt $attempt"
