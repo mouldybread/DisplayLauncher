@@ -3,9 +3,12 @@ package com.tpn.displaylauncher
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.os.Build
+import android.provider.Settings
 import android.util.LruCache
 import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
@@ -116,8 +119,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 ActionResult.NotFound
             } else {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-                ActionResult.Done
+                start(intent, ActionResult.Done)
             }
         } catch (e: ActivityNotFoundException) {
             ActionResult.NotFound
@@ -158,8 +160,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 extras?.forEach { (key, value) ->
                     putIntentExtra(intent, key, value)
                 }
-                context.startActivity(intent)
-                ActionResult.Done
+                start(intent, ActionResult.Done)
             }
         } catch (e: ActivityNotFoundException) {
             ActionResult.NotFound
@@ -167,6 +168,28 @@ class AppLauncher(val context: Context) : LauncherActions {
             Log.e(TAG, "Failed to launch with intent (${e.javaClass.simpleName})")
             ActionResult.Failed
         }
+    }
+
+    /** Starts [intent] and answers [started], or [ActionResult.ProbablyBlocked] when Android probably dropped it. */
+    private fun start(intent: Intent, started: ActionResult): ActionResult {
+        val blocked = BackgroundLaunch.probablyBlocked(
+            sdk = Build.VERSION.SDK_INT,
+            hasVisibleWindow = MainActivity.isVisible,
+            canDrawOverlays = Settings.canDrawOverlays(context),
+            isDefaultHome = isDefaultHome(),
+        )
+        context.startActivity(intent)
+        if (!blocked) return started
+        Log.w(TAG, "Started from the background without an exemption, so Android probably blocked it")
+        return ActionResult.ProbablyBlocked
+    }
+
+    private fun isDefaultHome(): Boolean = try {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        context.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName == context.packageName
+    } catch (e: Exception) {
+        false
     }
 
     // Helper to safely attach native primitive types to an Intent
@@ -188,8 +211,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 putExtra("packageName", packageName)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            ActionResult.ConfirmationRequested
+            start(intent, ActionResult.ConfirmationRequested)
         } catch (e: Exception) {
             Log.e(TAG, "Uninstall error (${e.javaClass.simpleName})")
             ActionResult.Failed
@@ -202,8 +224,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 putExtra("apkPath", apkFile.absolutePath)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            ActionResult.ConfirmationRequested
+            start(intent, ActionResult.ConfirmationRequested)
         } catch (e: Exception) {
             Log.e(TAG, "Install error (${e.javaClass.simpleName})")
             try {

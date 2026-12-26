@@ -154,12 +154,13 @@ jobs:
     if: needs.changes.outputs.code == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'pull_request' && !github.event.pull_request.draft && github.base_ref == 'master'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # API 29 is the minSdk (#7) and API 34 is the newest image tested. A matrix result is the
+    # API 28 is the minSdk, API 29 is the first with background launch limits (#7), and API 34 is
+    # the newest image tested. A matrix result is the
     # aggregate of its legs, so PR gate still reads one result for `smoke`.
     strategy:
       fail-fast: false
       matrix:
-        api-level: [29, 34]
+        api-level: [28, 29, 34]
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -195,7 +196,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null | grep -i 'android-tv' | grep "android-$API_LEVEL" || true
 
       # Pinned to a release commit. android-tv, arch x86: API 34 booted on the hosted runner in
-      # every gate run before #7 (x86_64 was not tried). The API 29 leg is new in #7. There is no
+      # every gate run before #7 (x86_64 was not tried). The API 29 leg is new in #7 and the API 28 leg came with minSdk 28. There is no
       # boot retry; add one only if boots turn flaky. The script's own failures are never retried.
       # The runner runs each line of `script` on its own and stops at the first one that fails.
       # The overlay test (#22) runs second, after the HTTP checks.

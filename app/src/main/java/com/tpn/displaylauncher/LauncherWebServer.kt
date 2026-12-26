@@ -393,7 +393,24 @@ class LauncherWebServer(
             ActionResult.ConfirmationRequested -> accepted(confirm)
             ActionResult.NotFound -> failure(Response.Status.NOT_FOUND, notFound)
             ActionResult.Failed -> failure(Response.Status.INTERNAL_ERROR, failed)
+            ActionResult.ProbablyBlocked -> probablyBlocked()
         }
+
+    /**
+     * 409: the start was handed to Android, which probably dropped it because the app was in the
+     * background without an exemption. The request can work once the device state changes.
+     */
+    private fun probablyBlocked(): Response = newFixedLengthResponse(
+        Response.Status.CONFLICT,
+        MIME_JSON,
+        gson.toJson(
+            mapOf(
+                "success" to false,
+                "status" to "probably_blocked",
+                "message" to PROBABLY_BLOCKED_MESSAGE,
+            )
+        )
+    )
 
     private fun jsonResponse(success: Boolean, message: String): Response =
         newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(mapOf("success" to success, "message" to message)))
@@ -438,6 +455,10 @@ class LauncherWebServer(
         const val CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; " +
             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; " +
             "form-action 'self'; object-src 'none'"
+
+        const val PROBABLY_BLOCKED_MESSAGE =
+            "Android probably blocked this start because Display Launcher is in the background, so nothing may have opened. " +
+                "On Android 12 or newer, set Display Launcher as the home app. On Android 9 to 11, allow Display over other apps for it."
 
         fun addSecurityHeaders(response: Response) {
             response.addHeader("X-Frame-Options", "DENY")

@@ -4,7 +4,12 @@
 
     <!-- Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Display over other apps, only where it is the way to start apps from the background: Android 10
+         and 11 have no exemption for the home app (12 added one), and some Android 9 firmware limits
+         it too. Not declared on 12 and newer. See docs/design/background-launch.md -->
+    <uses-permission
+        android:name="android.permission.SYSTEM_ALERT_WINDOW"
+        android:maxSdkVersion="30" />
     <!-- Lets the ESPHome mDNS record follow the network the device is on (CP7 of #38) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

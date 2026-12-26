@@ -98,7 +98,7 @@ android {
 
     defaultConfig {
         applicationId = "com.tpn.displaylauncher"
-        // 28 is Android 9. Personal build for an old device; releases use 29 (docs/design/min-sdk-29.md).
+        // 28 is Android 9 (docs/design/min-sdk-28.md). Releases v0.4.0 to v0.4.4 needed Android 10.
         minSdk = 28
         targetSdk = 35
 

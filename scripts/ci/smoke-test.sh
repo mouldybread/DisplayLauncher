@@ -123,6 +123,22 @@ http POST /api/launch -H "X-Access-Code: $CODE" -H 'Content-Type: application/js
 expect "launch with the code (documented request shape)" 200
 check "launch response has a success field" jq -e 'has("success")' "$OUT/body.txt" > /dev/null
 
+# Background launch check (docs/design/background-launch.md). With Settings covering the launcher,
+# the debug build is not the default home app and does not hold Display over other apps, so from
+# API 29 a launch is reported as probably blocked. API 28 has no limit.
+API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+adb shell am start -W -a android.settings.SETTINGS > /dev/null 2>&1 || true
+sleep 2
+http POST /api/launch -H "X-Access-Code: $CODE" -H 'Content-Type: application/json' \
+  -d "{\"packageName\":\"$PKG\"}"
+if [ "$API" -ge 29 ]; then
+  expect "launch from the background is reported as probably blocked (API $API)" 409
+  check "blocked launch says probably_blocked" jq -e '.status == "probably_blocked"' "$OUT/body.txt" > /dev/null
+else
+  expect "launch from the background works on API $API" 200
+fi
+adb shell am start -W -n "$PKG/$MAIN" > /dev/null 2>&1 || true
+
 http GET /api/settings -H "X-Access-Code: $CODE"
 expect "settings with the code" 200
 check "remote install/uninstall is off by default" jq -e '.remotePackageOps == false' "$OUT/body.txt" > /dev/null

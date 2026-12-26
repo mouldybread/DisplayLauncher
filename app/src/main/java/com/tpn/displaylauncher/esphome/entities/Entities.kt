@@ -224,7 +224,7 @@ class SelectEntity(
         return when (launch(packageName)) {
             ActionResult.Done, ActionResult.ConfirmationRequested -> CommandOutcome.DONE
             ActionResult.NotFound -> CommandOutcome.NOT_FOUND
-            ActionResult.Failed -> CommandOutcome.FAILED
+            ActionResult.ProbablyBlocked, ActionResult.Failed -> CommandOutcome.FAILED
         }
     }
 }

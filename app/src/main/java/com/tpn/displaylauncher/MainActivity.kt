@@ -99,25 +99,34 @@ private object OverlayPalette {
 
 class MainActivity : ComponentActivity() {
 
-    private companion object {
+    companion object {
+        /**
+         * True from onStart to onStop. While the launcher is on screen Android lets the app start
+         * activities from the background, so [BackgroundLaunch] reads this. There is one instance
+         * (singleTask), so a flag is enough.
+         */
+        @Volatile
+        var isVisible = false
+            private set
+
         // Overlay buttons, in D-pad order. Apps follow at index BUTTON_COUNT.
-        const val BTN_SET_DEFAULT = 0
-        const val BTN_ANDROID_SETTINGS = 1
-        const val BTN_NEW_CODE = 2
-        const val BTN_WEB_SERVER = 3
-        const val BTN_REMOTE_INSTALL = 4
-        const val BTN_ESPHOME = 5
-        const val BTN_HIDE = 6
-        const val BUTTON_COUNT = 7
+        private const val BTN_SET_DEFAULT = 0
+        private const val BTN_ANDROID_SETTINGS = 1
+        private const val BTN_NEW_CODE = 2
+        private const val BTN_WEB_SERVER = 3
+        private const val BTN_REMOTE_INSTALL = 4
+        private const val BTN_ESPHOME = 5
+        private const val BTN_HIDE = 6
+        private const val BUTTON_COUNT = 7
 
         // How long the failed-launch message stays up.
-        const val MESSAGE_MS = 4000L
+        private const val MESSAGE_MS = 4000L
 
         // How long an Uninstall button that was pressed once waits for the second press.
-        const val UNINSTALL_ARM_MS = 3000L
+        private const val UNINSTALL_ARM_MS = 3000L
 
         // A package change often arrives as several broadcasts; wait for them to settle.
-        const val REFRESH_DEBOUNCE_MS = 200L
+        private const val REFRESH_DEBOUNCE_MS = 200L
     }
 
     private lateinit var appLauncher: AppLauncher
@@ -152,6 +161,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        isVisible = true
         // Installs and removals started from the web interface land here while the overlay is open.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -171,6 +181,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        isVisible = false
         if (packageReceiverRegistered) {
             unregisterReceiver(packageReceiver)
             packageReceiverRegistered = false

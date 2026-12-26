@@ -46,7 +46,7 @@ Earlier versions had no authentication. After upgrading Display Launcher:
 2. Make sure every `device_ip` is an IP address, not a hostname.
 3. Reload REST commands. A failed call now shows HTTP `401` (missing or wrong code), `403` (hostname or a turned-off feature) or `429` (locked out after wrong codes) in the Home Assistant log.
 4. If you use `display_launcher_uninstall_app`, turn on **Remote install** in the device's settings overlay; it is off by default.
-5. Expect an HTTP error status where a failed launch used to return `200` with `"success": false`. Launching an app that is not installed, or an intent no activity handles, is now `404`; a bad request is `400`; a device failure is `500`.
+5. Expect an HTTP error status where a failed launch used to return `200` with `"success": false`. Launching an app that is not installed, or an intent no activity handles, is now `404`; a bad request is `400`; a device failure is `500`. A launch that Android probably blocked because the launcher was in the background is `409` (see [Background launches](./API.md#background-launches)).
 6. A successful uninstall request returns `202`: the dialog is open on the device and someone has to confirm it there.
 7. A `display_launcher_launch_intent` call that sets `data` and leaves `action` empty is now a `VIEW` intent. The default payload below sends `android.intent.action.MAIN`, so it still opens the app's main screen.
 

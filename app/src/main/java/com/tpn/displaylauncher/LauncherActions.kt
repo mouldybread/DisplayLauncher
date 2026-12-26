@@ -13,6 +13,12 @@ sealed interface ActionResult {
     /** The package is not installed or not visible, or nothing in it can handle the request. */
     data object NotFound : ActionResult
 
+    /**
+     * The start was handed to Android, but Android probably dropped it because Display Launcher was
+     * in the background without an exemption ([BackgroundLaunch]). Nothing may have opened.
+     */
+    data object ProbablyBlocked : ActionResult
+
     /** Anything else went wrong. The details are in the device log. */
     data object Failed : ActionResult
 }

@@ -48,13 +48,23 @@ These checks run before the code is checked and before any request body is read:
 | `403` | Unrecognized `Host`, cross-origin `POST`, or a package operation while **Remote install** is off. |
 | `404` | The package is not installed (or not visible to the launcher), has nothing to launch, or no activity in it handles the intent. Also an unknown path. |
 | `405` | A known path with the wrong method (the `Allow` header lists the right ones), or a method other than `GET`, `HEAD` or `POST`. |
-| `409` | Another APK upload is already running. |
+| `409` | Another APK upload is already running, or (with `"status": "probably_blocked"`) Android probably blocked a launch, install or uninstall because Display Launcher was in the background. See [Background launches](#background-launches). |
 | `411` | APK upload without `Content-Length`. |
 | `413` | Body or upload too large. |
 | `429` | Too many wrong codes. Wait for the number of seconds in `Retry-After`. |
 | `500` | The device could not carry out the action, or the server hit an unexpected error. |
 
-Every `POST` response keeps the same JSON shape: `{"success": true or false, "message": "..."}`. A `202` adds `"status": "confirmation_requested"`. Messages never include the code, tokens or internal error details; unexpected errors return `"Internal error. Check the device log."`. An unknown path returns the plain text `Not Found`.
+Every `POST` response keeps the same JSON shape: `{"success": true or false, "message": "..."}`. A `202` adds `"status": "confirmation_requested"`, and a blocked start adds `"status": "probably_blocked"`. Messages never include the code, tokens or internal error details; unexpected errors return `"Internal error. Check the device log."`. An unknown path returns the plain text `Not Found`.
+
+## Background launches
+
+From Android 10, Android drops an activity start made by an app in the background, without an error. Every launch, install and uninstall request reaches the device while Display Launcher is in the background, unless its own screen is showing. Android lets the start through when one of these is true:
+
+- Display Launcher is on screen.
+- Android 12 or newer: Display Launcher is the default home app.
+- Android 10 and 11: **Display over other apps** is allowed for Display Launcher (Settings, Apps, Special app access). The permission is only declared up to Android 11.
+
+Android 9 has no such limit, but some Android 9 firmware adds one, which the same permission lifts. When none of these hold, the device still makes the start, since another exemption may apply, but answers `409` with `"success": false` and `"status": "probably_blocked"` instead of claiming success. Over ESPHome the same case is reported as a failed action.
 
 ## Migrating from 0.3.x
 
@@ -224,6 +234,7 @@ Content-Type: application/json
 - `400` - Invalid JSON, or `packageName` is missing, empty or not a string
 - `404` - The app is not installed or has nothing to launch
 - `500` - The device failed to start the app
+- `409` - Android probably blocked the start (`"status": "probably_blocked"`, see [Background launches](#background-launches))
 - `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
 
 **Error Response (`404`):**
@@ -348,6 +359,7 @@ See [Intent Extras Reference](#intent-extras-reference) for how values are typed
 - `400` - Invalid JSON, a missing or non-string `packageName`, a non-string `action`, `data` or `extra_string`, or an extra that is an array, an object, `null` or a number that does not fit
 - `404` - The app is not installed or has nothing to launch, or no activity in it handles the intent
 - `500` - The device failed to start the intent
+- `409` - Android probably blocked the start (`"status": "probably_blocked"`, see [Background launches](#background-launches))
 - `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
 
 ---
@@ -389,6 +401,7 @@ Content-Type: application/json
 - `202` - The dialog was opened
 - `400` - Invalid JSON, or `packageName` is missing, empty or not a string
 - `500` - The device could not open the dialog
+- `409` - Android probably blocked the start (`"status": "probably_blocked"`, see [Background launches](#background-launches))
 - `401`, `403`, `405`, `413`, `429` - see [Status Codes](#status-codes)
 
 **Error Response (`400`):**
@@ -450,6 +463,7 @@ curl -X POST http://192.168.1.100:9091/api/upload-apk -H 'X-Access-Code: 123456'
 - `202` - The dialog was opened
 - `400` - The request has no file part
 - `500` - The device could not open the dialog
+- `409` - Another upload is running, or Android probably blocked the dialog (`"status": "probably_blocked"`)
 - `401`, `403`, `405`, `409`, `411`, `413`, `429` - see [Status Codes](#status-codes)
 
 **Error Response (`400`):**
