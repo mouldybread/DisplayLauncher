@@ -1,6 +1,6 @@
 # Minimum Android version 29 (issue #7)
 
-Status: implemented in the PR for #7. P4 in #2.
+Status: superseded by `min-sdk-28.md`, which lowers `minSdk` to 28. Implemented in the PR for #7. P4 in #2.
 
 ## Decision
 

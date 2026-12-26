@@ -114,6 +114,10 @@ open_overlay() {
     sleep 2
     if dump_ui && shows_title; then
       opened=1
+      # Presses from a slow attempt can land after the overlay opened and move the selection
+      # into the app list. Up from the list ends on the first button, Set Default.
+      adb shell input keyevent $(printf 'KEYCODE_DPAD_UP %.0s' $(seq 1 20))
+      sleep 1
       return 0
     fi
     log "overlay not open after attempt $attempt"
@@ -157,10 +161,12 @@ done
 # One app that is listed on screen is disabled and enabled (PACKAGE_CHANGED broadcasts), then
 # uninstalled for the user and installed again from the system image (PACKAGE_REMOVED and
 # PACKAGE_ADDED, the broadcasts of a real uninstall and install). The overlay stays open.
+# Apps lower on the screen are tried first: the list keeps its scroll position, so an app that
+# comes back above the top row would be listed but off screen.
 
 target=""
 candidates=$(grep -oE 'text="[a-z][a-z0-9_]*(\.[a-z0-9_]+)+"' "$UI" | sed -e 's/^text="//' -e 's/"$//' \
-  | grep -v -E "^${PKG//./\\.}\$|launcher|systemui|settings|setup|inputmethod|keyboard" | head -n 5)
+  | grep -v -E "^${PKG//./\\.}\$|launcher|systemui|settings|setup|inputmethod|keyboard" | tac | head -n 5)
 for candidate in $candidates; do
   out=$(adb shell pm disable-user --user 0 "$candidate" 2>&1)
   if printf '%s' "$out" | grep -qi 'disabled'; then

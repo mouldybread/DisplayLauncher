@@ -103,7 +103,9 @@ class ServicesTest {
         assertEquals(ServiceOutcome.NOT_FOUND, service.execute(call(text("no.such.app"))))
         backend.launchResult = ActionResult.Failed
         assertEquals(ServiceOutcome.FAILED, service.execute(call(text("no.such.app"))))
-        assertEquals(2, backend.launched.size)
+        backend.launchResult = ActionResult.ProbablyBlocked
+        assertEquals(ServiceOutcome.FAILED, service.execute(call(text("no.such.app"))))
+        assertEquals(3, backend.launched.size)
     }
 
     @Test

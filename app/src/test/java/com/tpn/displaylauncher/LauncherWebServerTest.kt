@@ -426,6 +426,22 @@ class LauncherWebServerTest {
 
         launcher.launchResult = ActionResult.Failed
         assertEquals(Response.Status.INTERNAL_ERROR, launch().status)
+
+        launcher.launchResult = ActionResult.ProbablyBlocked
+        val blocked = launch()
+        assertEquals(Response.Status.CONFLICT, blocked.status)
+        val body = json(blocked)
+        assertFalse(body.get("success").asBoolean)
+        assertEquals("probably_blocked", body.get("status").asString)
+    }
+
+    @Test
+    fun aProbablyBlockedUninstallDoesNotClaimTheDialogOpened() {
+        packageOps = true
+        launcher.uninstallResult = ActionResult.ProbablyBlocked
+        val r = server.serve(post("/api/uninstall", "{\"packageName\":\"a.b\"}", withCode()))
+        assertEquals(Response.Status.CONFLICT, r.status)
+        assertEquals("probably_blocked", json(r).get("status").asString)
     }
 
     @Test

@@ -348,7 +348,8 @@ class LauncherService : Service() {
 
         // Restart the service
         val restartServiceIntent = Intent(applicationContext, this::class.java)
-        val restartServicePendingIntent = PendingIntent.getService(
+        // A foreground start: from Android 8 a plain service start from the background is refused.
+        val restartServicePendingIntent = PendingIntent.getForegroundService(
             applicationContext,
             1,
             restartServiceIntent,

@@ -89,7 +89,9 @@ class EntitiesTest {
         assertEquals(CommandOutcome.NOT_FOUND, select.command(SelectCommandRequest(select.key, "Alpha")))
         backend.launchResult = ActionResult.Failed
         assertEquals(CommandOutcome.FAILED, select.command(SelectCommandRequest(select.key, "Alpha")))
-        assertEquals(2, backend.launched.size)
+        backend.launchResult = ActionResult.ProbablyBlocked
+        assertEquals(CommandOutcome.FAILED, select.command(SelectCommandRequest(select.key, "Alpha")))
+        assertEquals(3, backend.launched.size)
     }
 
     @Test

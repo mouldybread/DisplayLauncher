@@ -86,6 +86,6 @@ object LauncherServices {
     private fun outcomeOf(result: ActionResult): ServiceOutcome = when (result) {
         ActionResult.Done, ActionResult.ConfirmationRequested -> ServiceOutcome.DONE
         ActionResult.NotFound -> ServiceOutcome.NOT_FOUND
-        ActionResult.Failed -> ServiceOutcome.FAILED
+        ActionResult.ProbablyBlocked, ActionResult.Failed -> ServiceOutcome.FAILED
     }
 }

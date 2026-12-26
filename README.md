@@ -36,7 +36,8 @@ A headless Android launcher designed for digital signage, kiosks, and remote dis
 
 ### Requirements
 
-- Android 10 (API 29) or higher.
+- Android 9 (API 28) or higher.
+- Set Display Launcher as the default home app. On Android 9 to 11, also allow **Display over other apps** for it, or remote launches can be blocked. See [Background launches](./API.md#background-launches).
 - Android 14+ recommended for full foreground service type compliance.
 
 ### Setup Procedure

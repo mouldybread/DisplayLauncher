@@ -3,9 +3,12 @@ package com.tpn.displaylauncher
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
+import android.os.Build
+import android.provider.Settings
 import android.util.LruCache
 import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
@@ -31,6 +34,8 @@ class AppLauncher(val context: Context) : LauncherActions {
         // An adaptive icon has layers 108 dp wide, and a launcher shows the middle 72 dp through its mask.
         const val ADAPTIVE_LAYER_DP = 108f
         const val ADAPTIVE_VISIBLE_DP = 72f
+
+        val LAUNCHER_CATEGORIES = listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)
     }
 
     // PNG bytes by package and install time, so an updated app gets a fresh icon.
@@ -42,12 +47,11 @@ class AppLauncher(val context: Context) : LauncherActions {
     override fun getInstalledApps(): List<AppInfo> {
         val packageManager = context.packageManager
 
-        // Query for apps that have a launcher activity (includes user-installed + system launchable apps)
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
+        // Apps with a launcher activity: the phone category and the Android TV one. Many TV apps,
+        // Android TV Settings among them, declare only LEANBACK_LAUNCHER.
+        val resolveInfos = LAUNCHER_CATEGORIES.flatMap { category ->
+            packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(category), 0)
         }
-
-        val resolveInfos = packageManager.queryIntentActivities(mainIntent, 0)
 
         return resolveInfos
             .mapNotNull { resolveInfo ->
@@ -111,13 +115,12 @@ class AppLauncher(val context: Context) : LauncherActions {
 
     override fun launchApp(packageName: String): ActionResult {
         return try {
-            val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+            val intent = launchIntentFor(packageName)
             if (intent == null) {
                 ActionResult.NotFound
             } else {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
-                ActionResult.Done
+                start(intent, ActionResult.Done)
             }
         } catch (e: ActivityNotFoundException) {
             ActionResult.NotFound
@@ -141,12 +144,12 @@ class AppLauncher(val context: Context) : LauncherActions {
             val packageManager = context.packageManager
             val uri = data?.takeIf { it.isNotEmpty() }
             val intent: Intent? = if (action == null) {
-                packageManager.getLaunchIntentForPackage(packageName)
+                launchIntentFor(packageName)
             } else if (uri != null) {
                 Intent(action).setData(uri.toUri()).setPackage(packageName)
             } else if (action == Intent.ACTION_MAIN) {
                 // MAIN without data targets the launcher activity directly
-                packageManager.getLaunchIntentForPackage(packageName)
+                launchIntentFor(packageName)
             } else {
                 Intent(action).setPackage(packageName)
             }
@@ -158,8 +161,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 extras?.forEach { (key, value) ->
                     putIntentExtra(intent, key, value)
                 }
-                context.startActivity(intent)
-                ActionResult.Done
+                start(intent, ActionResult.Done)
             }
         } catch (e: ActivityNotFoundException) {
             ActionResult.NotFound
@@ -167,6 +169,37 @@ class AppLauncher(val context: Context) : LauncherActions {
             Log.e(TAG, "Failed to launch with intent (${e.javaClass.simpleName})")
             ActionResult.Failed
         }
+    }
+
+    /**
+     * The app's launcher entry, or its Android TV one when it has no phone launcher activity. The
+     * phone entry comes first, so an app that has both opens as it did before.
+     */
+    private fun launchIntentFor(packageName: String): Intent? {
+        val pm = context.packageManager
+        return pm.getLaunchIntentForPackage(packageName) ?: pm.getLeanbackLaunchIntentForPackage(packageName)
+    }
+
+    /** Starts [intent] and answers [started], or [ActionResult.ProbablyBlocked] when Android probably dropped it. */
+    private fun start(intent: Intent, started: ActionResult): ActionResult {
+        val blocked = BackgroundLaunch.probablyBlocked(
+            sdk = Build.VERSION.SDK_INT,
+            hasVisibleWindow = MainActivity.isVisible,
+            canDrawOverlays = Settings.canDrawOverlays(context),
+            isDefaultHome = isDefaultHome(),
+        )
+        context.startActivity(intent)
+        if (!blocked) return started
+        Log.w(TAG, "Started from the background without an exemption, so Android probably blocked it")
+        return ActionResult.ProbablyBlocked
+    }
+
+    private fun isDefaultHome(): Boolean = try {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        context.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName == context.packageName
+    } catch (e: Exception) {
+        false
     }
 
     // Helper to safely attach native primitive types to an Intent
@@ -188,8 +221,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 putExtra("packageName", packageName)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            ActionResult.ConfirmationRequested
+            start(intent, ActionResult.ConfirmationRequested)
         } catch (e: Exception) {
             Log.e(TAG, "Uninstall error (${e.javaClass.simpleName})")
             ActionResult.Failed
@@ -202,8 +234,7 @@ class AppLauncher(val context: Context) : LauncherActions {
                 putExtra("apkPath", apkFile.absolutePath)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
-            ActionResult.ConfirmationRequested
+            start(intent, ActionResult.ConfirmationRequested)
         } catch (e: Exception) {
             Log.e(TAG, "Install error (${e.javaClass.simpleName})")
             try {
