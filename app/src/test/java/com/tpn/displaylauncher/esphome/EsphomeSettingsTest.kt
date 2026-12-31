@@ -38,7 +38,7 @@ class EsphomeSettingsTest {
     }
 
     @Test
-    fun portIs6053() {
-        assertEquals(6053, EsphomeSettings.PORT)
+    fun portIs6054() {
+        assertEquals(6054, EsphomeSettings.PORT)
     }
 }

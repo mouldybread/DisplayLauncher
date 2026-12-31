@@ -1,10 +1,10 @@
 # ESPHome server and interop test (CP2)
 
-Part of the design for #38. This note covers the server on port 6053 and the CI job that checks it with the real client. The messages are in `esphome-protocol.md`.
+Part of the design for #38. This note covers the server on port 6054 and the CI job that checks it with the real client. The messages are in `esphome-protocol.md`.
 
 ## Server
 
-- `EsphomeServer` (no Android types) listens on the port it is given (the service passes the first free port from 6053 on, see `PortFallback`) and serves up to 4 clients, one thread each.
+- `EsphomeServer` (no Android types) listens on the port it is given (the service passes the first free port from 6054 on, see `PortFallback`) and serves up to 4 clients, one thread each.
 - A client must say hello first. Then it can ask for device info and capabilities, ping, list entities (always empty in CP2), subscribe to states (nothing to send), and disconnect. A message id the server does not know is ignored.
 - A client is closed without being told why when it sends anything but a hello first, a second hello, a frame that is not valid or too large, a bad payload for a known message, anything but a plaintext frame, or when it is silent too long (30 seconds before the hello, 120 seconds after; Home Assistant pings every 20). A fifth client is refused.
 - Before closing, the server shuts down its own side and reads for up to 200 ms, so the client does not lose the last frame to a reset.
@@ -13,7 +13,7 @@ Part of the design for #38. This note covers the server on port 6053 and the CI 
 
 ## Plaintext
 
-Plaintext is allowed only when the app is debuggable (`ApplicationInfo.FLAG_DEBUGGABLE`, the check chosen in CP0). In a release build the server accepts nobody until encryption exists (CP6). The feature is off by default, so nothing listens on port 6053 unless the user turns it on.
+Plaintext is allowed only when the app is debuggable (`ApplicationInfo.FLAG_DEBUGGABLE`, the check chosen in CP0). In a release build the server accepts nobody until encryption exists (CP6). The feature is off by default, so nothing listens on port 6054 unless the user turns it on.
 
 ## Device identity
 

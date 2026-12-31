@@ -35,7 +35,7 @@ Notes:
 
 ## What is supported
 
-- One TCP server on port 6053, or the next free port up to 6072 (`PortFallback`), a few clients at most.
+- One TCP server on port 6054, or the next free port up to 6073 (`PortFallback`), a few clients at most.
 - Encrypted connections (Noise), and plaintext in debug builds.
 - Two entities (table below), pushed to every subscribed client when they change.
 - One user-defined service: `launch_app`.
@@ -82,21 +82,21 @@ Dropped, and why:
 
 ## Threat model
 
-- Port 6053 is open to the local network. The Noise key is the only protection, and it is required in release builds.
+- Port 6054 is open to the local network. The Noise key is the only protection, and it is required in release builds.
 - Every frame and field has a size limit. A client that has not finished the handshake can do nothing and times out.
 - Not exposed, on purpose:
   - `launch-intent`: `data` and `extra_*` can carry tokens or URLs with secrets, Home Assistant keeps service calls in its logs and history, and the action decides whether the call opens an installer (`IntentPolicy` guards that on the HTTP side).
   - `uninstall` and `upload-apk`: destructive or large, off by default, and they only open a dialog that needs someone at the screen.
   - The access code, session tokens, and any way to change Remote install.
 - The key is in no log line, status answer or error message. Only `GET /api/esphome/key` and `POST /api/esphome/regenerate-key` return it, and both need the access code.
-- The key and the access code cross the network over plain HTTP on port 9091. `API.md` already warns against exposing that port; CP8 adds port 6053 to the warning.
+- The key and the access code cross the network over plain HTTP on port 9091. `API.md` already warns against exposing that port; CP8 adds port 6054 to the warning.
 
 ## CI
 
 - `.github/workflows/pr.yml` ran only for pull requests into `master`. CP0 adds `feature/esphome-integration` to `pull_request.branches`, so checkpoint PRs get the checks. Remove it again when the integration branch is merged.
 - The emulator job (`smoke`) is skipped when the PR base is not `master`. The `gate` job counts a skipped job as a failure, so it accepts a skipped `smoke` only for a non-draft PR whose base is not `master`. Every other job, including `build`, `codeql` and `dependency-review`, still has to succeed.
 - The interop job (`esphome-interop`) runs the pinned `aioesphomeapi` client (46.34.0, set once at the top of `pr.yml`) against the server on the JVM in the release configuration: an encrypted connect with the right key, a wrong key refused (reported as `InvalidEncryptionKeyAPIError`), and plaintext refused. `check-interop-results.py` fails the job unless exactly the expected number of tests ran and none was skipped, and the job is in the `needs` list of `gate`.
-- The emulator job (`smoke`, API 29 and 34, only on pull requests into `master`) also runs `scripts/ci/esphome-emulator-test.sh` (CP9). It turns ESPHome on through `POST /api/esphome/settings`, reads the key from `GET /api/esphome/key`, and connects through `adb forward` to port 6053 with the real client. This is the first run of the X25519 and ChaCha20-Poly1305 code on Android. It also checks the connected client count, regenerates the key (the old key must be refused and the new one accepted) and turns ESPHome off.
+- The emulator job (`smoke`, API 29 and 34, only on pull requests into `master`) also runs `scripts/ci/esphome-emulator-test.sh` (CP9). It turns ESPHome on through `POST /api/esphome/settings`, reads the key from `GET /api/esphome/key`, and connects through `adb forward` to port 6054 with the real client. This is the first run of the X25519 and ChaCha20-Poly1305 code on Android. It also checks the connected client count, regenerates the key (the old key must be refused and the new one accepted) and turns ESPHome off.
 
 ## Tests that touch this work
 

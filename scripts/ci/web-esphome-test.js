@@ -64,7 +64,7 @@ function makeServer() {
         running: false,
         clients: 2,
         name: 'display-launcher-1a2b',
-        port: 6053,
+        port: 6054,
         key: KEY_ONE,
         leakKeyInStatus: false,
         status() {
@@ -138,7 +138,7 @@ async function controllerChecks() {
         t.controller.open();
         await flush();
         assert.strictEqual(t.server.count('GET', '/api/esphome/status'), 1);
-        assert.deepStrictEqual(t.state().status, { enabled: false, running: false, name: 'display-launcher-1a2b', port: 6053, clients: 2 });
+        assert.deepStrictEqual(t.state().status, { enabled: false, running: false, name: 'display-launcher-1a2b', port: 6054, clients: 2 });
         await t.time.advance(POLL_MS);
         assert.strictEqual(t.server.count('GET', '/api/esphome/status'), 2);
         await t.time.advance(POLL_MS * 2);
@@ -516,7 +516,7 @@ async function pageChecks() {
         assert.strictEqual(p.el('esphomeBtn').attrs['aria-expanded'], 'true');
         assert.strictEqual(p.text('esphomeState'), 'Off');
         assert.strictEqual(p.text('esphomeName'), 'display-launcher-1a2b');
-        assert.strictEqual(p.text('esphomePort'), '6053');
+        assert.strictEqual(p.text('esphomePort'), '6054');
         assert.strictEqual(p.text('esphomeClients'), '2');
         assert.strictEqual(p.text('esphomeToggle'), 'Turn on');
         await p.time.advance(POLL_MS);

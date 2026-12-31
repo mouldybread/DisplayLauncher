@@ -25,7 +25,7 @@ set -u
 # A debug build is installed as com.tpn.displaylauncher.debug (see app/build.gradle.kts).
 PKG=com.tpn.displaylauncher.debug
 BASE=http://127.0.0.1:9091
-PORT=6053
+PORT=6054
 OUT=${SMOKE_OUT:-smoke-artifacts}
 PIN=${AIOESPHOMEAPI_VERSION:-}
 STATUS=000
@@ -130,7 +130,7 @@ fi
 api GET /api/esphome/status
 expect "status while ESPHome is off" 200
 check "ESPHome is off and not running by default" body_is '.enabled == false and .running == false'
-check "the status has the port and a name" body_is '.port == 6053 and (.name | type == "string" and length > 0)'
+check "the status has the port and a name" body_is '.port == 6054 and (.name | type == "string" and length > 0)'
 check "the status holds no key" body_is 'keys == ["clients","enabled","name","port","running"]'
 NAME=$(jq -r '.name' "$TMP/body.txt")
 

@@ -39,7 +39,7 @@ const APPS = [
     { name: 'Stream Viewer', packageName: 'com.tpn.streamviewer', color: '#2f9e44', letter: 'S' },
 ];
 const LAUNCHED = 'Stream Viewer';
-const ESPHOME_STATUS = { enabled: true, running: true, name: 'display-launcher-1a2b', port: 6053, clients: 1 };
+const ESPHOME_STATUS = { enabled: true, running: true, name: 'display-launcher-1a2b', port: 6054, clients: 1 };
 
 const TYPES = {
     '.html': 'text/html; charset=utf-8',

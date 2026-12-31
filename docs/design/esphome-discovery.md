@@ -10,7 +10,7 @@ One DNS-SD service, published with `NsdManager`:
 |---|---|
 | Type | `_esphomelib._tcp` |
 | Instance name | the device name (`display-launcher-` and four hex digits, kept in `remote_access`) |
-| Port | The port the server bound: 6053, or the next free port (`PortFallback`) |
+| Port | The port the server bound: 6054, or the next free port (`PortFallback`) |
 
 TXT records, in this order:
 

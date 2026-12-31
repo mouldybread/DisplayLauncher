@@ -19,6 +19,7 @@ class EsphomeSettings(private val store: Store) {
 
     companion object {
         const val KEY_ENABLED = "esphome_enabled"
-        const val PORT = 6053
+        /** Preferred port. 6053 is left to Glasshouse; Stream Viewer uses 6055, ADB Auto Enable 6056. */
+        const val PORT = 6054
     }
 }

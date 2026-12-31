@@ -30,7 +30,7 @@ class LauncherWebServerEsphomeTest {
         var key = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
         var nextKey = "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWZnaGk="
 
-        private fun snapshot() = EsphomeStatus(enabled, running, "display-launcher-1a2b", 6053, clients)
+        private fun snapshot() = EsphomeStatus(enabled, running, "display-launcher-1a2b", 6054, clients)
 
         override fun status(): EsphomeStatus {
             calls += "status"
@@ -197,7 +197,7 @@ class LauncherWebServerEsphomeTest {
         assertTrue(fields.get("enabled").asBoolean)
         assertTrue(fields.get("running").asBoolean)
         assertEquals("display-launcher-1a2b", fields.get("name").asString)
-        assertEquals(6053, fields.get("port").asInt)
+        assertEquals(6054, fields.get("port").asInt)
         assertEquals(2, fields.get("clients").asInt)
     }
 
@@ -208,7 +208,7 @@ class LauncherWebServerEsphomeTest {
         assertEquals("ESPHome turned on", on.get("message").asString)
         assertTrue(on.get("enabled").asBoolean)
         assertTrue(on.get("running").asBoolean)
-        assertEquals(6053, on.get("port").asInt)
+        assertEquals(6054, on.get("port").asInt)
 
         val off = json(post("/api/esphome/settings", "{\"enabled\":false}", withCode()))
         assertEquals("ESPHome turned off", off.get("message").asString)
