@@ -3,6 +3,7 @@
     --page-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     --container-bg: #ffffff;
     --container-shadow: rgba(0, 0, 0, 0.2);
+    --modal-backdrop: rgba(0, 0, 0, 0.6);
     --header-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     --header-text: #ffffff;
     --text: #333333;
@@ -37,6 +38,7 @@
     --page-bg: #121212;
     --container-bg: #1e1e1e;
     --container-shadow: rgba(0, 0, 0, 0.6);
+    --modal-backdrop: rgba(0, 0, 0, 0.6);
     --header-bg: linear-gradient(135deg, #2c3a6b 0%, #47306b 100%);
     --header-text: #f0f0f0;
     --text: #e6e6e6;
@@ -70,6 +72,7 @@
         --page-bg: #121212;
         --container-bg: #1e1e1e;
         --container-shadow: rgba(0, 0, 0, 0.6);
+        --modal-backdrop: rgba(0, 0, 0, 0.6);
         --header-bg: linear-gradient(135deg, #2c3a6b 0%, #47306b 100%);
         --header-text: #f0f0f0;
         --text: #e6e6e6;
@@ -420,6 +423,39 @@ h1 { font-size: 28px; margin-bottom: 10px; }
 /* A hidden app, shown only while hidden apps are revealed. */
 .app-item.app-hidden { opacity: 0.5; }
 .app-item.app-hidden:hover { opacity: 0.8; }
+/* The API token box is one line: the title on the left and the two buttons on the right. */
+#tokenBox .esphome-head { flex-wrap: wrap; margin-bottom: 0; }
+/* The new token is shown once, in a modal in the middle of the screen. */
+.modal-overlay {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: var(--modal-backdrop);
+}
+.modal-card {
+    width: 100%;
+    max-width: 460px;
+    padding: 20px;
+    background: var(--container-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 10px 40px var(--container-shadow);
+}
+.modal-card h2 { font-size: 18px; margin-bottom: 12px; color: var(--text); }
+.token-warning { color: var(--error-text); font-size: 16px; font-weight: 600; margin-bottom: 14px; }
+.token-copy-row { display: flex; align-items: stretch; gap: 8px; }
+.token-box { flex: 1; min-width: 0; margin-top: 0; user-select: all; }
+.token-copy-row .launch-btn { padding: 8px 16px; flex-shrink: 0; }
+.modal-actions { display: flex; justify-content: flex-end; margin-top: 16px; }
+.modal-actions .launch-btn { padding: 8px 16px; }
 @media (max-width: 600px) {
     body { padding: 0 10px 10px; }
     .status-bar .message { text-align: left; }

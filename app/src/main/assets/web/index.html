@@ -66,21 +66,25 @@
             <section id="tokenBox" class="esphome-box" aria-label="API Token">
                 <div class="esphome-head">
                     <h2>API Token</h2>
-                    <span id="tokenState" class="hint">Checking&hellip;</span>
-                </div>
-                <div class="esphome-keyrow">
-                    <div class="esphome-keybox">
-                        <input type="text" id="tokenValue" class="esphome-key hidden" readonly autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="New API token">
-                        <p id="tokenHint" class="hint hidden">Shown only once. Copy it now.</p>
-                    </div>
                     <div class="esphome-actions">
-                        <button type="button" id="tokenMake" class="launch-btn">Generate token</button>
-                        <button type="button" id="tokenCopy" class="launch-btn hidden">Copy</button>
-                        <button type="button" id="tokenHide" class="launch-btn hidden">Hide</button>
-                        <button type="button" id="tokenRevoke" class="uninstall-btn">Remove token</button>
+                        <button type="button" id="tokenMake" class="launch-btn" disabled>Generate token</button>
+                        <button type="button" id="tokenRevoke" class="uninstall-btn" disabled>Remove token</button>
                     </div>
                 </div>
             </section>
+        </div>
+    </div>
+    <div id="tokenModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tokenModalTitle">
+        <div class="modal-card">
+            <h2 id="tokenModalTitle">New API Token</h2>
+            <p class="token-warning">This token will not be displayed again</p>
+            <div class="token-copy-row">
+                <code id="tokenValue" class="esphome-key token-box"></code>
+                <button type="button" id="tokenCopy" class="launch-btn">Copy</button>
+            </div>
+            <div class="modal-actions">
+                <button type="button" id="tokenHide" class="launch-btn">Close</button>
+            </div>
         </div>
     </div>
     <script src="/session.js"></script>
