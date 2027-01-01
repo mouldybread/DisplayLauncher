@@ -3,6 +3,7 @@
     --page-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     --container-bg: #ffffff;
     --container-shadow: rgba(0, 0, 0, 0.2);
+    --modal-backdrop: rgba(0, 0, 0, 0.6);
     --header-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     --header-text: #ffffff;
     --text: #333333;
@@ -37,6 +38,7 @@
     --page-bg: #121212;
     --container-bg: #1e1e1e;
     --container-shadow: rgba(0, 0, 0, 0.6);
+    --modal-backdrop: rgba(0, 0, 0, 0.6);
     --header-bg: linear-gradient(135deg, #2c3a6b 0%, #47306b 100%);
     --header-text: #f0f0f0;
     --text: #e6e6e6;
@@ -70,6 +72,7 @@
         --page-bg: #121212;
         --container-bg: #1e1e1e;
         --container-shadow: rgba(0, 0, 0, 0.6);
+        --modal-backdrop: rgba(0, 0, 0, 0.6);
         --header-bg: linear-gradient(135deg, #2c3a6b 0%, #47306b 100%);
         --header-text: #f0f0f0;
         --text: #e6e6e6;
@@ -434,7 +437,7 @@ h1 { font-size: 28px; margin-bottom: 10px; }
     align-items: center;
     justify-content: center;
     padding: 20px;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--modal-backdrop);
 }
 .modal-card {
     width: 100%;
