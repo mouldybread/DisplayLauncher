@@ -37,7 +37,8 @@ When attempts run out:
 1. **No restart for settings.** `packageOpsEnabled` and the access code are read live, so `ACTION_APPLY_SETTINGS` only has to reconcile. Switching the server off or on works through `enabled()`.
 2. **Promotion failure uses the same retry path.** It is the first step of `reconcile()`, so it gets the same cancellation and backoff as a bind failure and cannot start a server in a service that is not in the foreground.
 3. **The notification is refreshed on every reconcile.** Its text depends on whether the web server is on, and calling `startForeground` again from a service that is already in the foreground only updates the notification.
-4. **`onTaskRemoved` is unchanged.** It still restarts the service with an alarm.
+4. **`onTaskRemoved` restarts the service with an alarm below Android 12 only.** From Android 12 the alarm is not allowed to start a foreground service, so it is not set there.
+5. **`BootReceiver` also starts the service when the app is updated.** Android does not restart an updated app's service, so without `MY_PACKAGE_REPLACED` the web server and ESPHome API stayed down after an update until the app was opened. Like `BOOT_COMPLETED`, it is exempt from the Android 12 limit on starting a foreground service from the background.
 
 ## Tests
 

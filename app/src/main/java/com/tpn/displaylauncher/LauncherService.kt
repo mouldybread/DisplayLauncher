@@ -344,6 +344,9 @@ class LauncherService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        // From Android 12 the alarm cannot start a foreground service, so it would only be refused;
+        // START_STICKY, boot and the app's own update (BootReceiver) start the service instead.
+        if (!restartAlarmWorks(Build.VERSION.SDK_INT)) return
         Log.d(TAG, "Task removed, restarting service")
 
         // Restart the service
@@ -405,3 +408,6 @@ private class EsphomeHandle(
         }
     }
 }
+
+/** Whether the alarm set in [LauncherService.onTaskRemoved] can start the service on this Android version. */
+internal fun restartAlarmWorks(sdk: Int): Boolean = sdk < Build.VERSION_CODES.S
