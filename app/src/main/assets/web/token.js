@@ -200,7 +200,7 @@
             byId('tokenHint').classList.toggle('hidden', view.token === null);
 
             var make = byId('tokenMake');
-            make.textContent = view.armed === 'replace' ? 'Press again to confirm' : (view.exists ? 'Replace token' : 'Make token');
+            make.textContent = view.armed === 'replace' ? 'Press again to confirm' : (view.exists ? 'Replace token' : 'Generate token');
             make.classList.toggle('armed', view.armed === 'replace');
             make.disabled = view.busy || view.exists === null;
 

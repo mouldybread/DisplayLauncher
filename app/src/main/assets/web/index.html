@@ -68,14 +68,13 @@
                     <h2>API Token</h2>
                     <span id="tokenState" class="hint">Checking&hellip;</span>
                 </div>
-                <p class="hint">For Home Assistant and scripts. Send it as <code>Authorization: Bearer &lt;token&gt;</code>. Wrong codes from other devices cannot lock it out. A new access code on the device removes it.</p>
                 <div class="esphome-keyrow">
                     <div class="esphome-keybox">
-                        <p id="tokenHint" class="hint hidden">Shown only once. Copy it now.</p>
                         <input type="text" id="tokenValue" class="esphome-key hidden" readonly autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="New API token">
+                        <p id="tokenHint" class="hint hidden">Shown only once. Copy it now.</p>
                     </div>
                     <div class="esphome-actions">
-                        <button type="button" id="tokenMake" class="launch-btn">Make token</button>
+                        <button type="button" id="tokenMake" class="launch-btn">Generate token</button>
                         <button type="button" id="tokenCopy" class="launch-btn hidden">Copy</button>
                         <button type="button" id="tokenHide" class="launch-btn hidden">Hide</button>
                         <button type="button" id="tokenRevoke" class="uninstall-btn">Remove token</button>
