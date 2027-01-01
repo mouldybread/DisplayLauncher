@@ -14,16 +14,21 @@ Use the device's IP address. The server refuses any request whose `Host` header 
 
 ---
 
+An OpenAPI 3 description of every route is in [docs/openapi.json](./docs/openapi.json), for generating clients or checking requests. A unit test keeps it in step with the server's routes.
+
 ## Authentication
 
-Every endpoint except `GET /api/health` needs the device's six-digit access code. The code is shown in the settings overlay on the device (press D-pad down three times on the home screen). **New code** in the overlay replaces it and ends every browser session.
+Every endpoint except `GET /api/health` and `POST /api/login` needs the device's six-digit access code, a session made with it, or an API token. The code is shown in the settings overlay on the device (press D-pad down three times on the home screen). **New code** in the overlay replaces it, ends every browser session and removes the API token.
 
-There are two ways to send it:
+There are three ways to authenticate:
 
-- **Header (scripts, Home Assistant):** send `X-Access-Code: 123456` on every request.
+- **API token (Home Assistant, scripts):** send `Authorization: Bearer <token>` on every request. Make the token on the control panel (**API Token**, **Make token**) or with `POST /api/token/regenerate`. It is 64 hex characters and shown once; the device keeps only its hash. It is not rate limited, so it keeps working while wrong codes have locked other clients out. A wrong token gets `401` and never falls back to the code. Other `Authorization` schemes are ignored.
+- **Header:** send `X-Access-Code: 123456` on every request.
 - **Session (browsers):** `POST /api/login` with the code. The response sets a `dl_session` cookie (`HttpOnly`, `SameSite=Strict`, valid for one year). The built-in web interface does this for you.
 
-Wrong codes are rate limited by source address. Five wrong codes lock that address out for 60 seconds; each further lockout doubles, up to one hour. A correct code clears the record. Twenty wrong codes from any addresses within ten minutes lock everyone out until the oldest falls out of the window. While locked out, even the right code gets `429` with a `Retry-After` header in seconds.
+Wrong codes are rate limited by source address. Five wrong codes lock that address out for 60 seconds; each further lockout doubles, up to one hour. A correct code clears the record. Twenty wrong codes from any addresses within ten minutes lock everyone out until the oldest falls out of the window; someone on the network can keep that going for as long as they keep sending wrong codes. An address that repeats the same wrong code, such as a script with a stale code, counts towards its own lockout but only once towards the twenty. While locked out, even the right code gets `429` with a `Retry-After` header in seconds. Requests with a session cookie or the API token are not affected.
+
+Up to 20 browser sessions are kept. A 21st login ends the oldest session, so a script that logs in for a cookie can be logged out by logins elsewhere; scripts should use the API token instead.
 
 > [!WARNING]
 > The server uses plain HTTP. The code and session cookies cross the network unencrypted, so use it only on a network you trust and never expose port 9091, or the ESPHome port 6054, to the internet.
@@ -35,7 +40,7 @@ These checks run before the code is checked and before any request body is read:
 - `Host` must be a device address on port 9091, or the request gets `403`.
 - Only `GET`, `HEAD` and `POST` are accepted; other methods (including `OPTIONS`) get `405`. No CORS headers are sent, so pages on other origins cannot read responses.
 - A `POST` that carries an `Origin` header, or a `Referer` when there is no `Origin`, must come from `http://<device-ip>:9091`, or it gets `403`. Requests without either header, such as `curl` and Home Assistant, are allowed and still need the code.
-- JSON and form bodies may be at most 16 KiB (`413` otherwise). `POST /api/upload-apk` needs a `Content-Length` (`411` otherwise) and may carry an APK of up to 200 MiB (`413` otherwise).
+- JSON and form bodies may be at most 16 KiB (`413` otherwise). A `POST` with `Transfer-Encoding` and no `Content-Length` (a chunked body) gets `411`. `POST /api/upload-apk` needs a `Content-Length` (`411` otherwise) and may carry an APK of up to 200 MiB (`413` otherwise).
 
 ## Status Codes
 
@@ -44,14 +49,14 @@ These checks run before the code is checked and before any request body is read:
 | `200` | The action ran. |
 | `202` | The device opened an install or uninstall dialog and is waiting for someone to confirm it on the screen. The body has `"success": true` and `"status": "confirmation_requested"`. Nothing has been installed or removed yet. |
 | `400` | The request is invalid: the body is not a JSON object, `packageName` is missing or not a string, `action` or `data` is not a string, an extra is an array, an object or `null`, or the upload has no file. |
-| `401` | The code is missing or wrong, or the session has ended. |
+| `401` | The code is missing or wrong, the session has ended, or the API token is wrong, replaced or removed. |
 | `403` | Unrecognized `Host`, cross-origin `POST`, or a package operation while **Remote install** is off. |
 | `404` | The package is not installed (or not visible to the launcher), has nothing to launch, or no activity in it handles the intent. Also an unknown path. |
 | `405` | A known path with the wrong method (the `Allow` header lists the right ones), or a method other than `GET`, `HEAD` or `POST`. |
 | `409` | Another APK upload is already running, or (with `"status": "probably_blocked"`) Android probably blocked a launch, install or uninstall because Display Launcher was in the background. See [Background launches](#background-launches). |
-| `411` | APK upload without `Content-Length`. |
+| `411` | APK upload without `Content-Length`, or a chunked `POST` body. |
 | `413` | Body or upload too large. |
-| `429` | Too many wrong codes. Wait for the number of seconds in `Retry-After`. |
+| `429` | Too many wrong codes. Wait for the number of seconds in `Retry-After`. Requests with a session cookie or the API token are not affected. |
 | `500` | The device could not carry out the action, or the server hit an unexpected error. |
 
 Every `POST` response keeps the same JSON shape: `{"success": true or false, "message": "..."}`. A `202` adds `"status": "confirmation_requested"`, and a blocked start adds `"status": "probably_blocked"`. Messages never include the code, tokens or internal error details; unexpected errors return `"Internal error. Check the device log."`. An unknown path returns the plain text `Not Found`.
@@ -301,6 +306,8 @@ Content-Type: application/json
 | `extra_*` | string, number or boolean | No | Individual intent extras (e.g., `extra_camera_name`). Keeps its JSON type |
 
 While **Remote install** is off, this endpoint refuses with `403` any intent whose action is `android.intent.action.DELETE`, `android.intent.action.UNINSTALL_PACKAGE` or `android.intent.action.INSTALL_PACKAGE`, and any intent aimed at the system package installer. While it is on, those intents answer `202` because they only open a dialog.
+
+Apart from that, this endpoint can start any exported activity with any action, data and extras; that is what it is for. It is protected by the access code, not by a list of allowed intents. Some intents open screens that can lead to a package change, for example `android.settings.APPLICATION_DETAILS_SETTINGS`, which has an Uninstall button; anything destructive there still needs someone to confirm it on the device.
 
 **Intent Extras Format:**
 
@@ -580,6 +587,58 @@ Replaces the key and closes every connected ESPHome client. The new key is saved
 - `200 OK` - The new key was saved
 - `401`, `403`, `405`, `429` - see [Status Codes](#status-codes)
 - `503` - ESPHome control is not available
+
+---
+
+### GET /api/token
+
+Whether an API token exists. It never returns the token.
+
+**Response:**
+
+```json
+{"exists": true}
+```
+
+**Status Codes:**
+- `200 OK` - Success
+- `401`, `403`, `405`, `429` - see [Status Codes](#status-codes)
+
+---
+
+### POST /api/token/regenerate
+
+Makes a new API token, replacing any old one, which stops working at once. This is the only answer that holds the token. The body is ignored.
+
+**Response:**
+
+```json
+{
+  "success": true,
+  "message": "New API token made. It is shown once",
+  "token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+**Status Codes:**
+- `200 OK` - The new token was saved
+- `401`, `403`, `405`, `429` - see [Status Codes](#status-codes)
+
+---
+
+### POST /api/token/revoke
+
+Removes the API token. Requests that send it get `401` from then on. The body is ignored.
+
+**Response:**
+
+```json
+{"success": true, "message": "API token removed"}
+```
+
+**Status Codes:**
+- `200 OK` - The token was removed (or there was none)
+- `401`, `403`, `405`, `429` - see [Status Codes](#status-codes)
 
 ---
 

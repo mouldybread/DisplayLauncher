@@ -66,7 +66,7 @@ The check passes when GitHub holds a signed record that this repository's releas
 The web interface and every API endpoint except `GET /api/health` need the device's six-digit access code. Open the settings overlay on the device (see [UI Access](#ui-access)) to see it.
 
 - Browsers log in once with the code and get a session cookie that lasts a year.
-- Scripts and Home Assistant send the code in an `X-Access-Code` header on every request.
+- Scripts and Home Assistant send an API token in an `Authorization: Bearer` header on every request. Make it on the control panel under **API Token**. Wrong codes from other devices cannot lock it out. The code in an `X-Access-Code` header also works.
 - Five wrong codes from one address lock that address out for a minute, doubling up to an hour. Twenty wrong codes in ten minutes lock everyone out for the rest of that window.
 - **New code** in the settings overlay replaces the code and logs out every browser.
 - Remote APK install and uninstall are off until you turn on **Remote install** in the settings overlay.
@@ -103,7 +103,7 @@ Use the device's IP address. Requests that name the device by hostname are refus
 
 ### REST API Reference
 
-Every request below needs the `X-Access-Code` header (or a browser session). See [API.md](./API.md) for status codes and limits. In short: `200` means the action ran, `202` means a dialog is open on the device and someone has to confirm it there, `400` is an invalid request, `404` is an app or activity that does not exist, and `500` is a device failure. The body is always `{"success": ..., "message": ...}`.
+Every request below needs the `X-Access-Code` header shown, an `Authorization: Bearer <token>` header instead, or a browser session. See [API.md](./API.md) for status codes and limits. In short: `200` means the action ran, `202` means a dialog is open on the device and someone has to confirm it there, `400` is an invalid request, `404` is an app or activity that does not exist, and `500` is a device failure. The body is always `{"success": ..., "message": ...}`.
 
 #### Get Installed Applications
 

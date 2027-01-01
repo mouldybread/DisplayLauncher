@@ -9,7 +9,8 @@
 #
 # scripts/ci/ha-contract.py replays the Home Assistant examples from HomeAssistant.md.
 #
-# Order matters: the lockout checks run last because they lock 127.0.0.1 for 60 seconds, and
+# Order matters: the API token is made before the Home Assistant contract, which uses it, and
+# the lockout checks run last because they lock 127.0.0.1 for 60 seconds, and
 # the global limit (20 wrong codes in 10 minutes) must stay out of reach (this script sends 5).
 
 set -u
@@ -240,9 +241,30 @@ http POST /api/upload-apk -H "X-Access-Code: $CODE" -F "file=@$OUT/not-an-apk.bi
 expect "upload is refused while remote install is off" 403
 rm -f "$OUT/not-an-apk.bin"
 
+# ---- API token ------------------------------------------------------------------------------
+
+FAKE_TOKEN=$(printf 'f%.0s' $(seq 1 64))
+http GET /api/token -H "X-Access-Code: $CODE"
+expect "token status" 200
+check "no API token on a fresh install" jq -e '.exists == false' "$OUT/body.txt" > /dev/null
+http GET /api/apps -H "Authorization: Bearer $FAKE_TOKEN"
+expect "a bearer token before one exists" 401
+http POST /api/token/regenerate -H "X-Access-Code: $CODE"
+expect "make an API token" 200
+API_TOKEN=$(jq -r '.token // empty' "$OUT/body.txt")
+check "the API token is 64 hex characters" grep -Eq '^[0-9a-f]{64}$' <<< "$API_TOKEN"
+http GET /api/apps -H "Authorization: Bearer $API_TOKEN"
+expect "the API token alone" 200
+http GET /api/token -H "Authorization: Bearer $API_TOKEN"
+check "the token status never returns the token" test "$(cat "$OUT/body.txt")" = '{"exists":true}'
+http GET /api/apps -H "Authorization: Bearer $FAKE_TOKEN" -H "X-Access-Code: $CODE"
+expect "a wrong token does not fall back to the right code" 401
+check "the raw API token is not stored" bash -c "! adb shell run-as '$PKG' cat shared_prefs/remote_access.xml | grep -qF '$API_TOKEN'"
+check "the API token is not in logcat" bash -c "! adb logcat -d | grep -qF '$API_TOKEN'"
+
 # ---- Home Assistant contract (documented examples, replayed) --------------------------------
 
-CODE="$CODE" BASE="$BASE" PKG="$PKG" python3 scripts/ci/ha-contract.py 2>&1 | tee -a "$OUT/results.log"
+CODE="$CODE" API_TOKEN="$API_TOKEN" BASE="$BASE" PKG="$PKG" python3 scripts/ci/ha-contract.py 2>&1 | tee -a "$OUT/results.log"
 if [ "${PIPESTATUS[0]}" -ne 0 ]; then
   failures=$((failures + 1))
   log "FAIL  Home Assistant contract check (see the ha-contract lines above)"
@@ -257,6 +279,12 @@ done
 http GET /api/apps -H "X-Access-Code: $CODE"
 expect "right code while locked out" 429
 check "lockout response has Retry-After" grep -qi '^retry-after: [0-9]\+' "$OUT/headers.txt"
+http GET /api/apps -H "Authorization: Bearer $API_TOKEN"
+expect "the API token still works while the address is locked out" 200
+http POST /api/token/revoke -H "Authorization: Bearer $API_TOKEN"
+expect "remove the API token" 200
+http GET /api/apps -H "Authorization: Bearer $API_TOKEN"
+expect "a removed API token" 401
 
 # ---- Result ---------------------------------------------------------------------------------
 

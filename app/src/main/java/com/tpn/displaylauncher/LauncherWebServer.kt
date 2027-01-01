@@ -52,8 +52,17 @@ class LauncherWebServer(
             Route("/api/esphome/settings", post = true) { esphomeSettings(it.session, it.length) },
             Route("/api/esphome/key", post = false) { esphomeKey() },
             Route("/api/esphome/regenerate-key", post = true) { esphomeRegenerateKey() },
+            Route("/api/token", post = false) { tokenStatus() },
+            Route("/api/token/regenerate", post = true) { tokenRegenerate() },
+            Route("/api/token/revoke", post = true) { tokenRevoke() },
         )
     )
+
+    /** Every /api/ path and its method ("get" or "post"), public ones included. docs/openapi.json must match it. */
+    internal fun apiMethods(): Map<String, String> =
+        routes.paths.filter { it.startsWith("/api/") }
+            .associateWith { if (routes.find(it)!!.post) "post" else "get" } +
+            mapOf("/api/health" to "get", "/api/login" to "post")
 
     init {
         setAsyncRunner(BoundedRunner(MAX_WORKERS, MAX_QUEUED))
@@ -91,6 +100,10 @@ class LauncherWebServer(
         // 3. Size, from Content-Length, before anything is read.
         val length = RequestGuard.contentLength(headers["content-length"])
         if (method == Method.POST) {
+            // NanoHTTPD does not decode chunked bodies, so they would be read as empty.
+            if (length == null && headers.containsKey("transfer-encoding")) {
+                return rejected(Response.Status.LENGTH_REQUIRED, "Content-Length required.")
+            }
             if (uri == "/api/upload-apk") {
                 if (length == null) return rejected(Response.Status.LENGTH_REQUIRED, "Content-Length required.")
                 if (length < 0 || length > RequestGuard.MAX_UPLOAD_BYTES) {
@@ -140,6 +153,12 @@ class LauncherWebServer(
         val headers = session.headers
         val token = readCookie(headers["cookie"], COOKIE_NAME)
         if (token != null && access.isValidSession(token)) return AccessControl.Result(AccessControl.Outcome.OK)
+        // A bearer token decides on its own: no rate limiter, and no fallback to the code.
+        AccessControl.bearerToken(headers["authorization"])?.let { bearer ->
+            return AccessControl.Result(
+                if (access.isValidApiToken(bearer)) AccessControl.Outcome.OK else AccessControl.Outcome.WRONG_TOKEN
+            )
+        }
         val code = headers["x-access-code"] ?: return AccessControl.Result(AccessControl.Outcome.MISSING)
         return access.checkCode(clientAddress(session), code)
     }
@@ -150,6 +169,7 @@ class LauncherWebServer(
             "Too many wrong codes. Try again in ${result.retryAfterSeconds} seconds."
         ).apply { addHeader("Retry-After", result.retryAfterSeconds.toString()) }
         AccessControl.Outcome.WRONG_CODE -> rejected(Response.Status.UNAUTHORIZED, "Wrong access code.")
+        AccessControl.Outcome.WRONG_TOKEN -> rejected(Response.Status.UNAUTHORIZED, "Wrong API token.")
         else -> rejected(
             Response.Status.UNAUTHORIZED,
             "Access code required. Log in with POST /api/login or send the X-Access-Code header."
@@ -300,6 +320,26 @@ class LauncherWebServer(
         } finally {
             uploadInProgress.set(false)
         }
+    }
+
+    // ---- API token ------------------------------------------------------------------------
+    // The token is in one answer only, the one of the regenerate route. It is never logged.
+
+    private fun tokenStatus(): Response =
+        newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(mapOf("exists" to access.hasApiToken())))
+
+    private fun tokenRegenerate(): Response {
+        val replaced = access.hasApiToken()
+        val token = access.regenerateApiToken()
+        Log.i(TAG, if (replaced) "API token replaced" else "API token made")
+        val body = mapOf("success" to true, "message" to "New API token made. It is shown once", "token" to token)
+        return newFixedLengthResponse(Response.Status.OK, MIME_JSON, gson.toJson(body))
+    }
+
+    private fun tokenRevoke(): Response {
+        access.revokeApiToken()
+        Log.i(TAG, "API token removed")
+        return jsonResponse(true, "API token removed")
     }
 
     // ---- ESPHome (CP8 of #38) -------------------------------------------------------------
