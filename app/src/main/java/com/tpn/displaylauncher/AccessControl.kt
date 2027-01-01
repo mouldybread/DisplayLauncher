@@ -4,8 +4,14 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
- * The six-digit access code, the sessions created by logging in with it, and the limits on
- * wrong guesses. Contains no Android code so it can be unit tested. See docs/design/remote-auth.md.
+ * The six-digit access code, the sessions created by logging in with it, the limits on wrong
+ * guesses, and the optional API token. Contains no Android code so it can be unit tested. See
+ * docs/design/remote-auth.md.
+ *
+ * The API token is for Home Assistant and scripts. There is none until one is made. It has 256
+ * bits and only its SHA-256 hash is stored, so it is shown once. It cannot be guessed, so it is
+ * not rate limited: a lockout caused by someone else's wrong codes does not shut it out. A new
+ * access code removes it.
  */
 class AccessControl(
     private val store: Store,
@@ -19,7 +25,7 @@ class AccessControl(
         fun putString(key: String, value: String)
     }
 
-    enum class Outcome { OK, MISSING, WRONG_CODE, LOCKED }
+    enum class Outcome { OK, MISSING, WRONG_CODE, WRONG_TOKEN, LOCKED }
 
     data class Result(val outcome: Outcome, val retryAfterSeconds: Long = 0)
 
@@ -27,6 +33,8 @@ class AccessControl(
         var failures = 0
         var lockouts = 0
         var lockedUntilMs = 0L
+        /** Hash of this client's last wrong code, so repeating it is not counted globally again. */
+        var lastWrong: String? = null
     }
 
     private val attempts = HashMap<String, Attempts>()
@@ -39,18 +47,50 @@ class AccessControl(
         return if (isWellFormed(code)) code!! else newCode(null)
     }
 
-    /** Replaces the code and logs out every session. */
+    /**
+     * Replaces the code, logs out every session and removes the API token, so nobody who knew
+     * the old code keeps a way in.
+     */
     @Synchronized
     fun regenerateCode(): String {
         val code = newCode(store.getString(KEY_CODE))
         store.putString(KEY_SESSIONS, "")
+        store.putString(KEY_API_TOKEN, "")
         return code
+    }
+
+    /** True when an API token has been made and not removed. */
+    @Synchronized
+    fun hasApiToken(): Boolean = !store.getString(KEY_API_TOKEN).isNullOrEmpty()
+
+    /** Makes a new API token, replacing any old one, and returns it. Only its hash is kept. */
+    @Synchronized
+    fun regenerateApiToken(): String {
+        val bytes = ByteArray(32)
+        random.nextBytes(bytes)
+        val token = toHex(bytes)
+        store.putString(KEY_API_TOKEN, hash(token))
+        return token
+    }
+
+    @Synchronized
+    fun revokeApiToken() = store.putString(KEY_API_TOKEN, "")
+
+    /** Constant-time check of a supplied API token. Never counts as a wrong code. */
+    @Synchronized
+    fun isValidApiToken(token: String?): Boolean {
+        if (token.isNullOrEmpty() || token.length > MAX_TOKEN_LENGTH) return false
+        val stored = store.getString(KEY_API_TOKEN)
+        if (stored.isNullOrEmpty()) return false
+        return MessageDigest.isEqual(stored.toByteArray(), hash(token.trim()).toByteArray())
     }
 
     /**
      * Checks a code supplied by [client] (the socket address). Wrong codes count towards that
      * client's lockout and towards the global limit; while either is active even the right code
-     * is refused.
+     * is refused. A client that sends the same wrong code again, such as a script with a stale
+     * code, still counts towards its own lockout but not towards the global limit: it is not a
+     * new guess, so one stale client cannot lock everyone out.
      */
     @Synchronized
     fun checkCode(client: String, suppliedCode: String?): Result {
@@ -69,12 +109,14 @@ class AccessControl(
             return Result(Outcome.OK)
         }
 
-        globalFailures.addLast(now)
+        val wrongHash = hash(normalize(suppliedCode))
+        if (entry == null || entry.lastWrong != wrongHash) globalFailures.addLast(now)
         if (entry == null) {
             pruneClients(now)
             entry = Attempts()
             attempts[client] = entry
         }
+        entry.lastWrong = wrongHash
         entry.failures++
         if (entry.failures >= FAILURES_BEFORE_LOCKOUT) {
             val seconds = minOf(MAX_LOCKOUT_SECONDS, BASE_LOCKOUT_SECONDS shl minOf(entry.lockouts, 10))
@@ -123,7 +165,7 @@ class AccessControl(
 
     private fun codeMatches(supplied: String): Boolean {
         val expected = getOrCreateCode()
-        val candidate = supplied.replace(Regex("\\s"), "")
+        val candidate = normalize(supplied)
         return MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), candidate.toByteArray(Charsets.UTF_8))
     }
 
@@ -159,8 +201,20 @@ class AccessControl(
 
         const val KEY_CODE = "access_code"
         const val KEY_SESSIONS = "access_sessions"
+        const val KEY_API_TOKEN = "api_token_hash"
+
+        /** The token from an `Authorization: Bearer` header, or null for any other header. */
+        fun bearerToken(header: String?): String? {
+            val value = header?.trim() ?: return null
+            if (value.length < 7 || !value.regionMatches(0, "Bearer ", 0, 7, ignoreCase = true)) return null
+            return value.substring(7).trim().takeIf { it.isNotEmpty() }
+        }
 
         private fun toSeconds(ms: Long) = (ms + 999) / 1000
+
+        private val WHITESPACE = Regex("\\s")
+
+        private fun normalize(code: String) = code.replace(WHITESPACE, "")
 
         private fun isWellFormed(code: String?) =
             code != null && code.length == CODE_LENGTH && code.all { it in '0'..'9' }

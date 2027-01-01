@@ -18,31 +18,39 @@ Display Launcher's REST API allows Home Assistant to control target Android disp
 1. Display Launcher installed and set as the default launcher on target Android devices.
 2. Static IP addresses assigned to target Android devices. Address each device by IP: the server refuses requests that name it by hostname.
 3. Home Assistant instance on the same local network.
-4. The access code of each device. Open the settings overlay on the device (press D-pad down three times on the home screen) to see it.
+4. An API token from each device (see [API tokens](#api-tokens)). Making one needs the device's access code, which is in the settings overlay on the device (press D-pad down three times on the home screen).
 5. Reference documentation: [API Reference](./API.md), [README](./README.md).
 
 > [!WARNING]
-> Display Launcher uses plain HTTP, so the access code crosses your network unencrypted. Keep Home Assistant and the displays on a trusted network.
+> Display Launcher uses plain HTTP, so the API token and the access code cross your network unencrypted. Keep Home Assistant and the displays on a trusted network.
 
-## Access Codes
+## API tokens
 
-Every request needs the device's six-digit access code in an `X-Access-Code` header. Each device has its own code, so the REST commands below look the code up by IP address. Keep the codes in `secrets.yaml`:
+Home Assistant signs in with an API token, sent as `Authorization: Bearer <token>`. On each device's control panel (`http://<device-ip>:9091`, logged in with the access code), go to **API Token** and press **Make token**. The token is shown once; copy it then.
+
+Each device has its own token, so the REST commands below look the token up by IP address. Keep the tokens in `secrets.yaml`:
 
 ```yaml
 # secrets.yaml: one entry per device IP
-display_launcher_access_code: >-
-  {{ {"192.168.1.100": "111111",
-      "192.168.1.101": "222222",
-      "192.168.1.102": "333333"}[device_ip] }}
+display_launcher_api_token: >-
+  {{ {"192.168.1.100": "Bearer 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "192.168.1.101": "Bearer 1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "192.168.1.102": "Bearer 2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}[device_ip] }}
 ```
 
-Replace the example codes with each device's code. After pressing **New code** on a device, update its entry and reload REST commands.
+Why a token and not the access code: wrong access codes are rate limited, and twenty of them within ten minutes, from any device on the network, lock every access-code client out for a while. The token has 256 bits, so it is not rate limited and keeps working during a lockout. A wrong token gets `401`.
+
+- **Replace** on the control panel makes a new token, and the old one stops working at once. Update the entry and reload REST commands.
+- **Remove token** turns the token off.
+- **New code** on the device also removes the token, so anyone who knew the old code loses access. Make a new token afterwards.
+
+The `X-Access-Code` header still works everywhere the token does, so existing configurations keep working. To keep using it, write `X-Access-Code: !secret display_launcher_access_code` instead of the `Authorization` line, with the codes in `secrets.yaml` in the same per-IP form.
 
 ### Upgrading from 0.3.x
 
 Earlier versions had no authentication. After upgrading Display Launcher:
 
-1. Add the `headers:` block shown below to every `display_launcher_*` REST command, and the codes to `secrets.yaml`.
+1. Add the `headers:` block shown below to every `display_launcher_*` REST command, and the tokens to `secrets.yaml`.
 2. Make sure every `device_ip` is an IP address, not a hostname.
 3. Reload REST commands. A failed call now shows HTTP `401` (missing or wrong code), `403` (hostname or a turned-off feature) or `429` (locked out after wrong codes) in the Home Assistant log.
 4. If you use `display_launcher_uninstall_app`, turn on **Remote install** in the device's settings overlay; it is off by default.
@@ -64,7 +72,7 @@ rest_command:
     method: POST
     content_type: "application/json"
     headers:
-      X-Access-Code: !secret display_launcher_access_code
+      Authorization: !secret display_launcher_api_token
     payload: '{"packageName":"{{ package_name }}"}'
 
   # Launch app with intent actions, data URIs, and extra string parameters
@@ -73,7 +81,7 @@ rest_command:
     method: POST
     content_type: "application/json"
     headers:
-      X-Access-Code: !secret display_launcher_access_code
+      Authorization: !secret display_launcher_api_token
     payload: >-
       {
         "packageName": "{{ package_name }}",
@@ -90,7 +98,7 @@ rest_command:
     method: POST
     content_type: "application/json"
     headers:
-      X-Access-Code: !secret display_launcher_access_code
+      Authorization: !secret display_launcher_api_token
     payload: '{"packageName":"{{ package_name }}"}'
 ```
 
@@ -419,9 +427,9 @@ script:
 
 ## ESPHome (native API)
 
-Besides the REST commands, Display Launcher can appear in Home Assistant as an ESPHome device. It is off by default. Turn it on in the control panel (the **ESPHome** button), copy the encryption key, and add the device in Home Assistant (**Settings > Devices & services**). Home Assistant then gets an app select, a Remote install sensor and a `launch_app` service, without the access code. The REST commands above keep working. See the [ESPHome guide](./docs/esphome.md).
+Besides the REST commands, Display Launcher can appear in Home Assistant as an ESPHome device. It is off by default. Turn it on in the control panel (the **ESPHome** button), copy the encryption key, and add the device in Home Assistant (**Settings > Devices & services**). Home Assistant then gets an app select, a Remote install sensor and a `launch_app` service, without the access code or the API token. The REST commands above keep working. See the [ESPHome guide](./docs/esphome.md).
 
-The key is the only protection of the ESPHome port (6054, or the next free one), so keep it as private as the access code, and do not expose port 6054 to the internet.
+The key is the only protection of the ESPHome port (6054, or the next free one), so keep it as private as the access code and the API token, and do not expose port 6054 to the internet.
 
 ## Troubleshooting
 
@@ -430,12 +438,13 @@ The key is the only protection of the ESPHome port (6054, or the next free one),
 1. **REST Command Timeout / Failure**:
    Validate API reachability directly via terminal:
    ```bash
-   curl -H 'X-Access-Code: 123456' http://192.168.1.100:9091/api/apps
+   curl -H 'Authorization: Bearer <token>' http://192.168.1.100:9091/api/apps
    ```
-   - `401`: the code is missing or wrong. Check `secrets.yaml` against the code on the device.
+   - `401` with "Wrong API token": the token is wrong, was replaced or removed, or **New code** was pressed on the device. Make a new token and update `secrets.yaml`. Check that each entry starts with `Bearer `.
+   - `401` with "Wrong access code": the code in the `X-Access-Code` header is wrong. Check `secrets.yaml` against the code on the device.
    - `403` with "Unrecognized Host header": the URL uses a hostname. Use the device's IP address.
    - `403` with "Remote install/uninstall is turned off": turn on **Remote install** on the device.
-   - `429`: too many wrong codes. Wait the number of seconds in `Retry-After`, then fix the code.
+   - `429`: too many wrong access codes. Requests with the API token are not affected. Wait the number of seconds in `Retry-After`, then fix the code.
    - `400`: the request body is not valid. The `message` in the response says which field.
    - `404` with "App not found": the package is not installed on that device, or has no launcher activity. Check the package name against `GET /api/apps`.
    - `404` with "matching activity": the app has no activity for that action and data.
@@ -496,7 +505,7 @@ rest_command:
     method: POST
     content_type: "application/json"
     headers:
-      X-Access-Code: !secret display_launcher_access_code
+      Authorization: !secret display_launcher_api_token
     payload: '{"packageName":"{{ package_name }}"}'
 
   display_launcher_launch_intent:
@@ -504,7 +513,7 @@ rest_command:
     method: POST
     content_type: "application/json"
     headers:
-      X-Access-Code: !secret display_launcher_access_code
+      Authorization: !secret display_launcher_api_token
     payload: >-
       {
         "packageName": "{{ package_name }}",

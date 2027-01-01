@@ -80,6 +80,7 @@ function handle(req, res) {
     if (route === '/api/settings') return send(res, 200, JSON_TYPE, JSON.stringify({ remotePackageOps: true }));
     if (route === '/api/icon') return send(res, 200, TYPES['.svg'], iconSvg(url.searchParams.get('package')));
     if (route === '/api/esphome/status') return send(res, 200, JSON_TYPE, JSON.stringify(ESPHOME_STATUS));
+    if (route === '/api/token') return send(res, 200, JSON_TYPE, JSON.stringify({ exists: true }));
     if (route === '/api/health') return send(res, 200, JSON_TYPE, JSON.stringify({ success: true, message: 'Server is running' }));
 
     const name = route === '/' ? 'index.html' : route.slice(1);

@@ -30,6 +30,9 @@ Out of scope (settled): HTTPS/TLS. The code and the session cookie travel in cle
 | `/api/uninstall` | POST | Protected, and needs remote install/uninstall on |
 | `/api/upload-apk` | POST | Protected, and needs remote install/uninstall on |
 | `/api/logout` | POST | Protected |
+| `/api/token` | GET | Protected; whether an API token exists |
+| `/api/token/regenerate` | POST | Protected; makes a new API token |
+| `/api/token/revoke` | POST | Protected; removes the API token |
 
 No route turns settings on or off over the network. The web server, remote install/uninstall and code regeneration are controlled only on the device.
 
@@ -41,11 +44,12 @@ No route turns settings on or off over the network. The web server, remote insta
 2. Method check. `OPTIONS` and anything except `GET`, `HEAD` and `POST` get `405`. No CORS headers are ever sent. A known path called with the wrong one of those three methods is decided later, in step 7.
 3. Size check, from `Content-Length` only:
    - `POST /api/upload-apk` needs a `Content-Length` (`411` without one) of at most 200 MiB plus 64 KiB of multipart overhead.
-   - Every other `POST` needs a `Content-Length` of at most 16 KiB, or no body.
+   - Every other `POST` needs a `Content-Length` of at most 16 KiB, or no body. A `POST` with `Transfer-Encoding` and no `Content-Length` gets `411`: NanoHTTPD does not decode chunked bodies, so it would otherwise be read as empty and answered with a misleading `400`.
    - A malformed, negative or oversized length gets `413`.
 4. Origin check. A `POST` with an `Origin` header (or, when Origin is missing, a `Referer`) that is not `http://<Host>` gets `403`. Requests with neither header, such as `curl` and Home Assistant, pass and still need the code. This check is the CSRF control. Browsers do not separate cookies or SameSite by port, so a page on another port of the same device counts as same-site.
 5. Authentication. The order is:
    - A valid session cookie authenticates.
+   - Otherwise, an `Authorization: Bearer` header is checked against the API token. A match authenticates; anything else gets `401` without looking at the code or the rate limiter. Other `Authorization` schemes are ignored.
    - Otherwise, an `X-Access-Code` header is checked against the code, through the rate limiter.
    - If both are missing, the request gets `401`, or the login page for `GET /`.
    - A wrong code gets `401`. A locked-out client gets `429` with `Retry-After`.
@@ -68,7 +72,7 @@ Rejected requests close the connection, because their body may be unread.
 - **Code:** six decimal digits from `SecureRandom`, created on first start. It is stored in plain form in the private preferences file `remote_access.xml`, because the device has to show it. It appears only in the on-device settings screen (D-pad down ×3), never on the idle display or in the notification.
 - **Comparison:** whitespace is removed, then `MessageDigest.isEqual` compares the codes in constant time.
 - **Generate new code:** this on-device button needs a second press to confirm. It replaces the code (never with the same value) and deletes every session.
-- **Sessions:** `POST /api/login` with the code (form field `code` or JSON `{"code": ...}`) issues a fresh 256-bit token from `SecureRandom` on every login. A cookie sent by the client is never reused, so there is no session fixation. Only SHA-256 hashes of the tokens are stored, at most 20 (the oldest is dropped).
+- **Sessions:** `POST /api/login` with the code (form field `code` or JSON `{"code": ...}`) issues a fresh 256-bit token from `SecureRandom` on every login. A cookie sent by the client is never reused, so there is no session fixation. Only SHA-256 hashes of the tokens are stored, at most 20 (the oldest is dropped). A 21st login therefore ends the oldest session, which can log out a script that uses a cookie; scripts should use the API token.
 - **Cookie:** `dl_session=<token>; Max-Age=31536000; Path=/; HttpOnly; SameSite=Strict`. The name is deliberately different from adb-auto-enable's `adb_session`, because both apps can run on the same device.
 - **Lifetime and logout:** sessions last one year and survive reboots and app restarts (decision 3a). `POST /api/logout` revokes the current session.
 
@@ -77,9 +81,19 @@ Rejected requests close the connection, because their body may be unread.
 - **Key:** the socket peer address (`IHTTPSession.getRemoteIpAddress()`). NanoHTTPD sets this from the socket, and it reports loopback as `127.0.0.1`. `X-Forwarded-For`, `Forwarded`, `X-Real-IP` and client-sent `remote-addr` headers are ignored. Reverse proxies are not supported.
 - **Per address:** five wrong codes lock the address out for 60 s. Each further lockout doubles the wait (120 s, 240 s …) up to 3600 s. A correct code clears the address's record. At most 1000 addresses are tracked, and expired entries are pruned first.
 - **Global:** 20 wrong codes within 10 minutes, from any addresses, lock out header and login authentication for everyone until the window clears.
+- **Repeats:** an address that sends the same wrong code again (whitespace removed) counts towards its own lockout but not again towards the global limit. It is not a new guess. Before this rule, one client with a stale code, retrying after each lockout at 0, 60, 180 and 420 s, made twenty failures inside the window and locked everyone out at about seven minutes.
 - **Response while locked out:** even the right code gets `429` with `Retry-After` in seconds. Requests with a valid session cookie are not affected.
-- **Known cost:** an attacker on the network can trigger the global limit and block Home Assistant's header-based calls for up to 10 minutes. This was accepted in the review.
+- **Known cost:** an attacker on the network can trigger the global limit and block header-based calls for as long as they keep sending new wrong codes. This was accepted in the review. The API token is not affected, which is why Home Assistant uses it.
 - **Persistence:** limiter state is held in memory and resets when the app process restarts.
+
+## API token
+
+- Optional, for Home Assistant and scripts. There is none until one is made on the control panel or with `POST /api/token/regenerate`.
+- 256 bits from `SecureRandom`, sent as 64 hex characters in `Authorization: Bearer <token>`. Only its SHA-256 hash is stored, under `api_token_hash` in `remote_access.xml`, which is excluded from backup. The control panel shows a new token once and cannot show it again.
+- It skips the rate limiter, because it cannot be guessed, and a wrong token is not counted as a wrong code. This is why it exists: the global limit can be kept up by an attacker on the network, and Home Assistant would otherwise be locked out with everyone else.
+- One token at a time. Replacing or removing it takes effect on the next request. **New code** on the device removes it, so whoever knew the old code cannot keep a way in through a token made with it.
+- Any authenticated client can make, replace or remove the token, the same as the ESPHome key.
+- The token is never logged and is returned only by `POST /api/token/regenerate`. The control panel holds it only until Hide, a new action or leaving the page.
 
 ## Remote install/uninstall (off by default)
 
@@ -137,7 +151,7 @@ The look and layout are unchanged. The routing, validation and asset code was se
 ## Upgrade path for clients
 
 - **Browsers:** open `http://<device-ip>:9091`, enter the code shown on the device, and stay logged in for a year or until the code is regenerated.
-- **Home Assistant and scripts:** add `X-Access-Code: <code>` to every `rest_command`, or use a session cookie. Each device has its own code. Use the device's IP address, not a hostname.
+- **Home Assistant and scripts:** add `Authorization: Bearer <token>` (or `X-Access-Code: <code>`) to every `rest_command`. Each device has its own code. Use the device's IP address, not a hostname.
 - **Uninstall and upload automations:** these stop working until remote install/uninstall is turned on on that device.
 - **Error checking:** request shapes are unchanged. Clients must treat `401`, `403` and `429` as failures, and since #32 also `400`, `404`, `405` and `500`. A `202` means a dialog is open on the device, not that the app was installed or removed.
 
@@ -159,7 +173,8 @@ The look and layout are unchanged. The routing, validation and asset code was se
 These are JVM unit tests (`testDebugUnitTest`, decision 6a) against Android-free classes, with a fake `IHTTPSession` and a fake launcher:
 
 - **Routes:** every protected route with a missing code, a wrong code, a valid header, a valid cookie and a revoked cookie.
-- **Codes:** rotated codes, lockout escalation, expiry and the cap, and the global limit.
+- **Codes:** rotated codes, lockout escalation, expiry and the cap, the global limit, and repeated wrong codes.
+- **API token:** format and hash-only storage, replace, remove, removal by a new code, the token during the global lockout, no fallback to the code, bearer parsing. The emulator smoke test makes and uses a token, checks it is not stored or logged, uses it during the address lockout and removes it.
 - **Client address:** `X-Forwarded-For` and `remote-addr` spoofing are ignored.
 - **Request checks:** Host and Origin rejection, the request and upload size limits, and that the body is not read before auth.
 - **Cookies and backup:** cookie attributes, and backup exclusion (by parsing the XML resources and the manifest).

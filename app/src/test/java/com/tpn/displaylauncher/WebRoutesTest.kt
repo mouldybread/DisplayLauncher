@@ -23,7 +23,7 @@ class WebRoutesTest {
             setOf("/login.js", "/session.js", "/theme.js", "/style.css", "/favicon.svg"),
             WebAssets.PUBLIC.keys
         )
-        assertEquals(setOf("/", "/app.js", "/esphome.js"), WebAssets.PROTECTED.keys)
+        assertEquals(setOf("/", "/app.js", "/esphome.js", "/token.js"), WebAssets.PROTECTED.keys)
         assertEquals(WebAssets.MIME_CSS, WebAssets.PUBLIC.getValue("/style.css").mime)
         assertEquals(WebAssets.MIME_JS, WebAssets.PUBLIC.getValue("/theme.js").mime)
         assertEquals(WebAssets.MIME_SVG, WebAssets.PUBLIC.getValue("/favicon.svg").mime)

@@ -601,4 +601,92 @@ class LauncherWebServerTest {
         assertTrue(locked, locked.startsWith("HTTP/1.1 429"))
         assertNotNull(Regex("(?i)retry-after: 60").find(locked))
     }
+
+    // ---- Chunked bodies and the API token --------------------------------------------------
+
+    @Test
+    fun aChunkedPostIs411AndNotReadAsAnEmptyBody() {
+        val session = FakeSession(Method.POST, "/api/launch", withCode() + mapOf("transfer-encoding" to "chunked"), "{}")
+        val response = server.serve(session)
+        assertEquals(Response.Status.LENGTH_REQUIRED, response.status)
+        assertTrue(launcher.calls.isEmpty())
+    }
+
+    @Test
+    fun aPostWithNoBodyAndNoLengthStillWorks() {
+        // curl -X POST with no data sends neither Content-Length nor Transfer-Encoding.
+        val response = server.serve(FakeSession(Method.POST, "/api/logout", withCode()))
+        assertEquals(Response.Status.OK, response.status)
+    }
+
+    private fun bearer(token: String) = mapOf("authorization" to "Bearer $token")
+
+    @Test
+    fun theTokenRoutesNeedAuthAndNeverShowAnOldToken() {
+        assertEquals(Response.Status.UNAUTHORIZED, server.serve(FakeSession(Method.GET, "/api/token")).status)
+        assertEquals(false, json(server.serve(FakeSession(Method.GET, "/api/token", withCode()))).get("exists").asBoolean)
+        val made = json(server.serve(post("/api/token/regenerate", "", withCode())))
+        val token = made.get("token").asString
+        assertTrue(token.matches(Regex("[0-9a-f]{64}")))
+        val status = body(server.serve(FakeSession(Method.GET, "/api/token", bearer(token))))
+        assertEquals("{\"exists\":true}", status)
+        assertEquals(Response.Status.OK, server.serve(FakeSession(Method.GET, "/api/apps", bearer(token))).status)
+        assertEquals(Response.Status.OK, server.serve(post("/api/launch", "{\"packageName\":\"org.xbmc.kodi\"}", bearer(token))).status)
+        assertEquals(Response.Status.OK, server.serve(post("/api/token/revoke", "", bearer(token))).status)
+        assertEquals(Response.Status.UNAUTHORIZED, server.serve(FakeSession(Method.GET, "/api/apps", bearer(token))).status)
+    }
+
+    @Test
+    fun aWrongTokenIs401WithoutFallingBackToTheCodeAndIsNotRateLimited() {
+        access.regenerateApiToken()
+        repeat(30) {
+            val response = server.serve(FakeSession(Method.GET, "/api/apps", bearer("f".repeat(64)) + withCode()))
+            assertEquals(Response.Status.UNAUTHORIZED, response.status)
+            assertEquals("Wrong API token.", json(response).get("message").asString)
+        }
+        assertEquals(Response.Status.OK, server.serve(FakeSession(Method.GET, "/api/apps", withCode())).status)
+    }
+
+    @Test
+    fun theTokenWorksDuringTheGlobalLockout() {
+        val token = access.regenerateApiToken()
+        for (i in 0 until 20) server.serve(FakeSession(Method.GET, "/api/apps", withCode(wrongCode()), remote = "10.0.0.$i"))
+        assertEquals(Response.Status.TOO_MANY_REQUESTS, server.serve(FakeSession(Method.GET, "/api/apps", withCode())).status)
+        assertEquals(Response.Status.OK, server.serve(FakeSession(Method.GET, "/api/apps", bearer(token))).status)
+    }
+
+    @Test
+    fun theTokenStillNeedsTheHostAndOriginChecks() {
+        val token = access.regenerateApiToken()
+        val wrongHost = FakeSession(Method.GET, "/api/apps", bearer(token) + mapOf("host" to "evil.example:9091"))
+        assertEquals(Response.Status.FORBIDDEN, server.serve(wrongHost).status)
+        val crossSite = post("/api/launch", "{\"packageName\":\"org.xbmc.kodi\"}", bearer(token) + mapOf("origin" to "http://evil.example"))
+        assertEquals(Response.Status.FORBIDDEN, server.serve(crossSite).status)
+    }
+
+    @Test
+    fun otherAuthorizationSchemesFallThroughToTheCode() {
+        val headers = mapOf("authorization" to "Basic dXNlcjpwYXNz") + withCode()
+        assertEquals(Response.Status.OK, server.serve(FakeSession(Method.GET, "/api/apps", headers)).status)
+    }
+
+    // ---- docs/openapi.json matches the routes ----------------------------------------------
+
+    @Test
+    fun theOpenApiSpecListsEveryRouteWithItsMethodAndNothingElse() {
+        val spec = gson.fromJson(File("../docs/openapi.json").readText(), JsonObject::class.java)
+        val paths = spec.getAsJsonObject("paths")
+        val documented = paths.entrySet().associate { (path, item) ->
+            val methods = item.asJsonObject.keySet()
+            assertEquals("$path documents one method", 1, methods.size)
+            path to methods.single()
+        }
+        assertEquals(server.apiMethods(), documented)
+        for ((path, item) in paths.entrySet()) {
+            val op = item.asJsonObject.entrySet().single().value.asJsonObject
+            assertTrue("$path has responses", op.getAsJsonObject("responses").size() > 0)
+            val public = op.has("security") && op.getAsJsonArray("security").size() == 0
+            assertEquals("$path is public exactly when the server makes it public", path in setOf("/api/health", "/api/login"), public)
+        }
+    }
 }

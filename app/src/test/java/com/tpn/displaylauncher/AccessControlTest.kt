@@ -147,4 +147,108 @@ class AccessControlTest {
         assertFalse(access.isValidSession(tokens[0]))
         tokens.drop(1).forEach { assertTrue(access.isValidSession(it)) }
     }
+
+    // ---- One client repeating the same wrong code (a script with a stale code) --------------
+
+    @Test
+    fun aStaleClientRepeatingOneWrongCodeCannotTripTheGlobalLimit() {
+        // Before the fix this tripped the global limit at about seven minutes: five tries at 0,
+        // 60, 180 and 420 seconds made twenty failures inside the ten-minute window.
+        for (atSeconds in listOf(0L, 60L, 180L, 420L, 900L, 1860L)) {
+            now = 1_000_000L + atSeconds * 1000
+            fail("ha", 5)
+            assertEquals(AccessControl.Outcome.OK, access.checkCode("browser", code).outcome)
+        }
+    }
+
+    @Test
+    fun theStaleClientStillLocksItselfOut() {
+        fail("ha", 5)
+        assertEquals(AccessControl.Outcome.LOCKED, access.checkCode("ha", code).outcome)
+    }
+
+    @Test
+    fun differentWrongCodesFromOneClientStillCountGlobally() {
+        var guess = 0
+        // The same timings as the stale client above, but a new code each time: all twenty count.
+        for (atSeconds in listOf(0L, 60L, 180L, 420L)) {
+            now = 1_000_000L + atSeconds * 1000
+            repeat(5) {
+                var next = String.format("%06d", guess++)
+                if (next == code) next = String.format("%06d", guess++)
+                access.checkCode("attacker", next)
+            }
+        }
+        assertEquals(AccessControl.Outcome.LOCKED, access.checkCode("browser", code).outcome)
+    }
+
+    @Test
+    fun whitespaceDoesNotMakeARepeatLookNew() {
+        val w = wrong()
+        access.checkCode("ha", w)
+        repeat(3) { access.checkCode("ha", w.substring(0, 3) + " " + w.substring(3)) }
+        for (i in 0 until 19) access.checkCode("client$i", wrong())
+        // 1 (ha) + 19 = 20 would lock; ha's repeats with spaces added nothing.
+        assertEquals(AccessControl.Outcome.LOCKED, access.checkCode("fresh", code).outcome)
+        now += AccessControl.GLOBAL_WINDOW_MS
+        for (i in 0 until 18) access.checkCode("other$i", wrong())
+        access.checkCode("ha2", w)
+        repeat(4) { access.checkCode("ha2", " $w ") }
+        assertEquals(AccessControl.Outcome.OK, access.checkCode("fresh", code).outcome)
+    }
+
+    // ---- API token -------------------------------------------------------------------------
+
+    @Test
+    fun thereIsNoApiTokenUntilOneIsMade() {
+        assertFalse(access.hasApiToken())
+        assertFalse(access.isValidApiToken("0".repeat(64)))
+        assertFalse(access.isValidApiToken(""))
+        assertFalse(access.isValidApiToken(null))
+    }
+
+    @Test
+    fun aNewApiTokenIs64HexAndOnlyItsHashIsStored() {
+        val token = access.regenerateApiToken()
+        assertTrue(token.matches(Regex("[0-9a-f]{64}")))
+        assertTrue(access.isValidApiToken(token))
+        assertFalse(store.values.values.any { it.contains(token) })
+    }
+
+    @Test
+    fun replacingAndRevokingTheApiToken() {
+        val first = access.regenerateApiToken()
+        val second = access.regenerateApiToken()
+        assertFalse(access.isValidApiToken(first))
+        assertTrue(access.isValidApiToken(second))
+        access.revokeApiToken()
+        assertFalse(access.hasApiToken())
+        assertFalse(access.isValidApiToken(second))
+    }
+
+    @Test
+    fun aNewAccessCodeRemovesTheApiToken() {
+        val token = access.regenerateApiToken()
+        access.regenerateCode()
+        assertFalse(access.isValidApiToken(token))
+    }
+
+    @Test
+    fun theApiTokenWorksDuringTheGlobalLockoutAndWrongTokensAreNotWrongCodes() {
+        val token = access.regenerateApiToken()
+        repeat(50) { assertFalse(access.isValidApiToken("f".repeat(64))) }
+        assertEquals(AccessControl.Outcome.OK, access.checkCode("fresh", code).outcome)
+        for (i in 0 until 20) access.checkCode("client$i", wrong())
+        assertEquals(AccessControl.Outcome.LOCKED, access.checkCode("fresh", code).outcome)
+        assertTrue(access.isValidApiToken(token))
+    }
+
+    @Test
+    fun onlyTheBearerSchemeIsRead() {
+        assertEquals("abc", AccessControl.bearerToken("Bearer abc"))
+        assertEquals("abc", AccessControl.bearerToken("  bearer   abc  "))
+        assertEquals(null, AccessControl.bearerToken("Basic dXNlcjpwYXNz"))
+        assertEquals(null, AccessControl.bearerToken("Bearer "))
+        assertEquals(null, AccessControl.bearerToken(null))
+    }
 }

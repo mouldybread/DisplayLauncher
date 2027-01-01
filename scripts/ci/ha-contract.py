@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Replays the Home Assistant examples from HomeAssistant.md against the running app.
 
-Run by scripts/ci/smoke-test.sh, which sets CODE (the access code), BASE (for example
+Run by scripts/ci/smoke-test.sh, which sets CODE (the access code), API_TOKEN (an API token
+made for the run; examples with an Authorization header send it as a bearer token), BASE (for example
 http://127.0.0.1:9091) and PKG (the app's package name). The REST commands are parsed out of
 the documentation, rendered with the same placeholders Home Assistant would fill in, and sent
 to the device, so a change to the docs or to the server that breaks the documented requests
@@ -19,6 +20,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 CODE = os.environ["CODE"]
+API_TOKEN = os.environ.get("API_TOKEN", "")
 BASE = urlsplit(os.environ.get("BASE", "http://127.0.0.1:9091"))
 PKG = os.environ.get("PKG", "com.tpn.displaylauncher")
 
@@ -58,7 +60,7 @@ def parse_body(body):
         "url": one(r'^\s+url:\s*"([^"]+)"'),
         "method": one(r"^\s+method:\s*(\w+)"),
         "content_type": one(r'^\s+content_type:\s*"([^"]+)"'),
-        "header": one(r"^\s+(X-Access-Code):\s*!secret"),
+        "header": one(r"^\s+(X-Access-Code|Authorization):\s*!secret"),
         "payload": None,
     }
     lines = body.split("\n")
@@ -183,7 +185,17 @@ def replay(label, name, extra_values, expected_status=200, expected_text=None):
         bad(f"{label}: payload does not render to JSON ({error!r})")
         return None
     url = urlsplit(render(command["url"], values))
-    headers = {"Content-Type": command["content_type"], command["header"]: CODE}
+    if command["header"] == "Authorization":
+        if not API_TOKEN:
+            bad(f"{label}: the example uses an API token but API_TOKEN is not set")
+            return None
+        credential = "Bearer " + API_TOKEN
+    elif command["header"] == "X-Access-Code":
+        credential = CODE
+    else:
+        bad(f"{label}: the example sends no Authorization or X-Access-Code header")
+        return None
+    headers = {"Content-Type": command["content_type"], command["header"]: credential}
     status, _, text = request(command["method"], url.path, payload, headers)
     good = status in allowed
     if good and status in (200, 404):
