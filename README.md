@@ -48,7 +48,7 @@ A headless Android launcher designed for digital signage, kiosks, and remote dis
 4. Select **"Set as Default Launcher"** to register the app as the system home handler.
 
 > [!WARNING]
-> The server uses plain HTTP. Anyone who can watch traffic on your network can read the code and session cookies. Use it only on a network you trust, and do not expose port 9091, or the ESPHome port 6053, to the internet. See [SECURITY.md](./SECURITY.md).
+> The server uses plain HTTP. Anyone who can watch traffic on your network can read the code and session cookies. Use it only on a network you trust, and do not expose port 9091, or the ESPHome port 6054, to the internet. See [SECURITY.md](./SECURITY.md).
 
 ### Verifying the Download
 

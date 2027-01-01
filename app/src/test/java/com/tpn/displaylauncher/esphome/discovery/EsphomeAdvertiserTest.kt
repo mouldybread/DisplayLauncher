@@ -89,7 +89,7 @@ class EsphomeAdvertiserTest {
     private val scheduler = FakeScheduler()
     private val logs = mutableListOf<String>()
 
-    private fun advertiser() = EsphomeAdvertiser(identity, 6053, registrar, network, scheduler, { logs.add(it) })
+    private fun advertiser() = EsphomeAdvertiser(identity, 6054, registrar, network, scheduler, { logs.add(it) })
 
     private fun EsphomeAdvertiser.startAndRegister(): Registered {
         start()
@@ -108,7 +108,7 @@ class EsphomeAdvertiserTest {
         assertEquals(1, registrar.all.size)
         val first = registrar.all[0]
         assertEquals("_esphomelib._tcp", first.record.serviceType)
-        assertEquals(6053, first.record.port)
+        assertEquals(6054, first.record.port)
         assertEquals("wifi", first.record.txt["network"])
 
         first.callback.onRegistered(first.record.serviceName)
@@ -365,7 +365,7 @@ class EsphomeAdvertiserTest {
 
     @Test
     fun `a record that cannot be made is a failure no retry fixes`() {
-        val bad = EsphomeAdvertiser(identity.copy(name = ""), 6053, registrar, network, scheduler, { logs.add(it) })
+        val bad = EsphomeAdvertiser(identity.copy(name = ""), 6054, registrar, network, scheduler, { logs.add(it) })
         bad.start()
         assertEquals(State.FAILED, bad.state)
         assertEquals(0, registrar.all.size)

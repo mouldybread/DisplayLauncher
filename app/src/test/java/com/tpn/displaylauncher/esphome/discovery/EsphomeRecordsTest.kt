@@ -21,10 +21,10 @@ class EsphomeRecordsTest {
     }
 
     @Test
-    fun `the record is the ESPHome service on port 6053 under the device name`() {
+    fun `the record is the ESPHome service on port 6054 under the device name`() {
         val record = EsphomeRecords.build(identity, network = NetworkKind.WIFI)
         assertEquals("_esphomelib._tcp", record.serviceType)
-        assertEquals(6053, record.port)
+        assertEquals(6054, record.port)
         assertEquals(EsphomeSettings.PORT, record.port)
         assertEquals("display-launcher-1a2b", record.serviceName)
     }

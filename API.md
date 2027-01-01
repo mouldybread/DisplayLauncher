@@ -26,7 +26,7 @@ There are two ways to send it:
 Wrong codes are rate limited by source address. Five wrong codes lock that address out for 60 seconds; each further lockout doubles, up to one hour. A correct code clears the record. Twenty wrong codes from any addresses within ten minutes lock everyone out until the oldest falls out of the window. While locked out, even the right code gets `429` with a `Retry-After` header in seconds.
 
 > [!WARNING]
-> The server uses plain HTTP. The code and session cookies cross the network unencrypted, so use it only on a network you trust and never expose port 9091, or the ESPHome port 6053, to the internet.
+> The server uses plain HTTP. The code and session cookies cross the network unencrypted, so use it only on a network you trust and never expose port 9091, or the ESPHome port 6054, to the internet.
 
 ## Request Rules
 
@@ -479,14 +479,14 @@ curl -X POST http://192.168.1.100:9091/api/upload-apk -H 'X-Access-Code: 123456'
 
 ### GET /api/esphome/status
 
-Shows whether the ESPHome server (the native API that Home Assistant connects to, on port 6053, or the next free port) is on and what it is doing. The control panel's ESPHome box reads this every 5 seconds while it is open. It never contains the encryption key.
+Shows whether the ESPHome server (the native API that Home Assistant connects to, on port 6054, or the next free port) is on and what it is doing. The control panel's ESPHome box reads this every 5 seconds while it is open. It never contains the encryption key.
 
 ```json
 {
   "enabled": true,
   "running": true,
   "name": "display-launcher-1a2b",
-  "port": 6053,
+  "port": 6054,
   "clients": 1
 }
 ```
@@ -526,7 +526,7 @@ Content-Type: application/json
   "enabled": true,
   "running": true,
   "name": "display-launcher-1a2b",
-  "port": 6053,
+  "port": 6054,
   "clients": 0
 }
 ```

@@ -4,7 +4,7 @@
 Usage: esphome_device_check.py PORT EXPECTED_NAME REMOTE_INSTALL PACKAGE [MODE]
 
 Run by scripts/ci/esphome-emulator-test.sh, which has turned ESPHome on in the app, forwarded port
-6053 with `adb forward` and read the Noise key from GET /api/esphome/key. The key comes from the
+6054 with `adb forward` and read the Noise key from GET /api/esphome/key. The key comes from the
 environment variable ESPHOME_NOISE_KEY, not from the command line, and is never printed.
 REMOTE_INSTALL is "true" or "false": what GET /api/settings says the Remote install setting is.
 PACKAGE is a package name the launch_app service is called with.

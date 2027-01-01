@@ -3,8 +3,9 @@ package com.tpn.displaylauncher.esphome.server
 import java.net.BindException
 
 /**
- * Chooses the port of the ESPHome server (#38). ESPHome's own port is 6053, but another program on
- * the device may already hold it. [firstFree] tries 6053, then 6054 and so on, and uses the first
+ * Chooses the port of the ESPHome server (#38). This app prefers 6054 (ESPHome's own port 6053 is left
+ * to Glasshouse), but another program on the device may already hold it. [firstFree] tries the
+ * preferred port, then the next ones, and uses the first
  * port that can be bound, so the feature still works. Home Assistant reads the port from the mDNS
  * record, and the control panel shows it; someone who adds the device by hand enters the port the
  * panel shows.
@@ -13,7 +14,7 @@ import java.net.BindException
  * another port would not help. It has no Android types, so it runs in JVM unit tests.
  */
 object PortFallback {
-    /** How many ports are tried in all: 6053 to 6072 when the first is 6053. */
+    /** How many ports are tried in all: 6054 to 6073 when the first is 6054. */
     const val DEFAULT_TRIES = 20
 
     private const val MAX_PORT = 65_535
